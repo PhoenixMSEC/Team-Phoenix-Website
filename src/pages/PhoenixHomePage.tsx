@@ -134,54 +134,37 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
     });
   };
 
-  // High-precision, inertia-immune wheel scroll listener (deliberate gesture required)
+  // Smooth, trackpad- and mouse-wheel-responsive stop controller
   useEffect(() => {
     let deltaAccumulator = 0;
-    let resetTimer: ReturnType<typeof setTimeout> | null = null;
-    let isDecaying = false;
+    let decayTimer: ReturnType<typeof setTimeout> | null = null;
 
     const handleWheel = (e: WheelEvent) => {
-      // If user is interacting directly with 3D canvas or inside Phoenix AI panel, ignore page wheel
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'CANVAS' || target.closest('[data-phoenix-ai-panel="true"]'))) {
+        return;
+      }
+
+      // Ignore horizontal trackpad swipes
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
         return;
       }
 
       const now = Date.now();
       const timeSinceLast = now - lastScrollTimeRef.current;
 
-      // 1. Animation cooldown (900ms): prevents multi-section jumping during transition
-      if (timeSinceLast < 900) {
+      // Short cooldown matching transition duration prevents accidental multi-stop skips while keeping fast swipes responsive
+      if (timeSinceLast < 520) {
         deltaAccumulator = 0;
-        if (resetTimer) clearTimeout(resetTimer);
-        resetTimer = setTimeout(() => {
-          deltaAccumulator = 0;
-          isDecaying = false;
-        }, 220);
         return;
-      }
-
-      // 2. Momentum drain: reject decaying residual inertia from the previous stroke
-      if (isDecaying) {
-        if (Math.abs(e.deltaY) > 8) {
-          if (resetTimer) clearTimeout(resetTimer);
-          resetTimer = setTimeout(() => {
-            deltaAccumulator = 0;
-            isDecaying = false;
-          }, 220);
-          return;
-        }
-        isDecaying = false;
       }
 
       deltaAccumulator += e.deltaY;
 
-      // 3. Deliberate user intent threshold (120): requires a clear, intentional scroll gesture
-      if (Math.abs(deltaAccumulator) >= 120) {
+      if (Math.abs(deltaAccumulator) >= 48) {
         const dir = deltaAccumulator > 0 ? 1 : -1;
         deltaAccumulator = 0;
         lastScrollTimeRef.current = now;
-        isDecaying = true;
 
         if (dir > 0) {
           goToNextStop();
@@ -190,17 +173,16 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
         }
       }
 
-      if (resetTimer) clearTimeout(resetTimer);
-      resetTimer = setTimeout(() => {
+      if (decayTimer) clearTimeout(decayTimer);
+      decayTimer = setTimeout(() => {
         deltaAccumulator = 0;
-        isDecaying = false;
-      }, 220);
+      }, 140);
     };
 
     window.addEventListener('wheel', handleWheel, { passive: true });
     return () => {
       window.removeEventListener('wheel', handleWheel);
-      if (resetTimer) clearTimeout(resetTimer);
+      if (decayTimer) clearTimeout(decayTimer);
     };
   }, [totalStops]);
 
@@ -289,13 +271,13 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
           </video>
         )}
 
-        {/* Ambient tint overlay for optimal HUD legibility across stops - Stop 02 is deeply dimmed for high-contrast focus */}
+        {/* Ambient tint overlay for optimal HUD legibility across stops (pure opacity/bg without costly video blur) */}
         <div 
-          className={`absolute inset-0 transition-all duration-700 pointer-events-none ${
+          className={`absolute inset-0 transition-colors duration-300 pointer-events-none ${
             currentStop === 1 
               ? 'bg-black/25' 
               : currentStop === 2 
-                ? 'bg-black/90 backdrop-blur-[3px]' 
+                ? 'bg-black/90' 
                 : 'bg-black/75'
           }`} 
         />
