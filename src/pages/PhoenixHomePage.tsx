@@ -55,37 +55,11 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
   const totalStops = 5;
   const [bgVideoAvailable, setBgVideoAvailable] = useState<boolean>(true);
 
-  // Keep stop state persisted so HMR or page reloads don't unexpectedly bounce user to Stop 01
+  // Persist active stop across route changes without autonomous resets
   useEffect(() => {
     try {
       sessionStorage.setItem('phoenix_current_stop', String(currentStop));
     } catch {}
-  }, [currentStop]);
-
-  // LONG IDLE RETURN: Allow users ample uninterrupted time to read and explore.
-  // Only returns to home page after 5 minutes (300,000 ms) of total inactivity.
-  useEffect(() => {
-    if (currentStop === 1) return;
-
-    let idleTimer: ReturnType<typeof setTimeout> | null = null;
-    const IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 full minutes of inactivity before gentle reset
-
-    const resetIdleTimer = () => {
-      if (idleTimer) clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => {
-        setCurrentStop(1);
-      }, IDLE_TIMEOUT_MS);
-    };
-
-    resetIdleTimer();
-
-    const activityEvents = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'pointerdown'];
-    activityEvents.forEach((evt) => window.addEventListener(evt, resetIdleTimer, { passive: true }));
-
-    return () => {
-      if (idleTimer) clearTimeout(idleTimer);
-      activityEvents.forEach((evt) => window.removeEventListener(evt, resetIdleTimer));
-    };
   }, [currentStop]);
 
   // Status text based on current stop
@@ -134,75 +108,96 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
     });
   };
 
-  // High-precision, inertia-immune wheel scroll listener (deliberate gesture required)
+  // 1-swipe = 1-stop trackpad inertia lock (prevents macOS trackpad momentum double-jumps)
   useEffect(() => {
     let deltaAccumulator = 0;
-    let resetTimer: ReturnType<typeof setTimeout> | null = null;
-    let isDecaying = false;
+    let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+    let gestureConsumed = false;
+    let lockedUntil = 0;
+    let lastDir = 0;
+    let prevAbsDelta = 0;
 
     const handleWheel = (e: WheelEvent) => {
-      // If user is interacting directly with 3D canvas or inside Phoenix AI panel, ignore page wheel
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'CANVAS' || target.closest('[data-phoenix-ai-panel="true"]'))) {
         return;
       }
 
-      const now = Date.now();
-      const timeSinceLast = now - lastScrollTimeRef.current;
-
-      // 1. Animation cooldown (900ms): prevents multi-section jumping during transition
-      if (timeSinceLast < 900) {
-        deltaAccumulator = 0;
-        if (resetTimer) clearTimeout(resetTimer);
-        resetTimer = setTimeout(() => {
-          deltaAccumulator = 0;
-          isDecaying = false;
-        }, 220);
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
         return;
       }
 
-      // 2. Momentum drain: reject decaying residual inertia from the previous stroke
-      if (isDecaying) {
-        if (Math.abs(e.deltaY) > 8) {
-          if (resetTimer) clearTimeout(resetTimer);
-          resetTimer = setTimeout(() => {
-            deltaAccumulator = 0;
-            isDecaying = false;
-          }, 220);
-          return;
-        }
-        isDecaying = false;
+      const now = Date.now();
+      const absDelta = Math.abs(e.deltaY);
+      const dir = Math.sign(e.deltaY);
+
+      if (silenceTimer) clearTimeout(silenceTimer);
+      silenceTimer = setTimeout(() => {
+        deltaAccumulator = 0;
+        gestureConsumed = false;
+        prevAbsDelta = 0;
+      }, 170);
+
+      if (absDelta < 2) {
+        return;
       }
 
+      if (gestureConsumed) {
+        const isDistinctNewSwipe =
+          now > lockedUntil &&
+          (dir !== lastDir || (absDelta > Math.max(prevAbsDelta * 1.85, 24) && absDelta >= 28));
+
+        prevAbsDelta = absDelta;
+        if (!isDistinctNewSwipe) {
+          deltaAccumulator = 0;
+          return;
+        }
+        gestureConsumed = false;
+        deltaAccumulator = 0;
+      }
+
+      prevAbsDelta = absDelta;
       deltaAccumulator += e.deltaY;
 
-      // 3. Deliberate user intent threshold (120): requires a clear, intentional scroll gesture
-      if (Math.abs(deltaAccumulator) >= 120) {
-        const dir = deltaAccumulator > 0 ? 1 : -1;
+      if (now < lockedUntil) {
         deltaAccumulator = 0;
-        lastScrollTimeRef.current = now;
-        isDecaying = true;
+        return;
+      }
 
-        if (dir > 0) {
+      if (Math.abs(deltaAccumulator) >= 55) {
+        const triggerDir = deltaAccumulator > 0 ? 1 : -1;
+        deltaAccumulator = 0;
+        gestureConsumed = true;
+        lastDir = triggerDir;
+        lockedUntil = now + 520;
+        lastScrollTimeRef.current = now;
+
+        if (triggerDir > 0) {
           goToNextStop();
         } else {
           goToPrevStop();
         }
       }
-
-      if (resetTimer) clearTimeout(resetTimer);
-      resetTimer = setTimeout(() => {
-        deltaAccumulator = 0;
-        isDecaying = false;
-      }, 220);
     };
 
     window.addEventListener('wheel', handleWheel, { passive: true });
     return () => {
       window.removeEventListener('wheel', handleWheel);
-      if (resetTimer) clearTimeout(resetTimer);
+      if (silenceTimer) clearTimeout(silenceTimer);
     };
   }, [totalStops]);
+
+  const stopLayerClass = (stopNumber: number) => {
+    const base =
+      'absolute inset-0 transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[opacity,transform]';
+    if (currentStop === stopNumber) {
+      return `${base} opacity-100 translate-y-0 scale-100 pointer-events-auto z-20`;
+    }
+    if (currentStop > stopNumber) {
+      return `${base} opacity-0 -translate-y-4 scale-[0.988] pointer-events-none z-10`;
+    }
+    return `${base} opacity-0 translate-y-4 scale-[0.988] pointer-events-none z-10`;
+  };
 
   // Keyboard navigation
   useEffect(() => {
@@ -289,15 +284,15 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
           </video>
         )}
 
-        {/* Ambient tint overlay for optimal HUD legibility across stops - Stop 02 is deeply dimmed for high-contrast focus */}
-        <div 
-          className={`absolute inset-0 transition-all duration-700 pointer-events-none ${
-            currentStop === 1 
-              ? 'bg-black/25' 
-              : currentStop === 2 
-                ? 'bg-black/90 backdrop-blur-[3px]' 
+        {/* Ambient tint overlay for optimal HUD legibility across stops (pure GPU opacity without video blur stutter) */}
+        <div
+          className={`absolute inset-0 transition-colors duration-500 pointer-events-none ${
+            currentStop === 1
+              ? 'bg-black/25'
+              : currentStop === 2
+                ? 'bg-black/90'
                 : 'bg-black/75'
-          }`} 
+          }`}
         />
 
         {/* Subtle radial vignette */}
@@ -346,65 +341,49 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
       )}
 
       {/* =========================================================================
-          STOP 01: OPENING HERO CARD FADING IN (IMAGE 1 1:1 REPLICATION)
+          STOP 01: OPENING HERO CARD (SILKY IN-PLACE CROSSFADE)
           ========================================================================= */}
-      {currentStop === 1 && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center pointer-events-none text-center px-4 animate-hud-enter">
-          <div className="absolute w-[600px] h-[300px] bg-red-600/20 rounded-full blur-[100px] pointer-events-none" />
+      <div className={`${stopLayerClass(1)} flex flex-col items-center justify-center text-center px-4 pointer-events-none`}>
+        <div className="absolute w-[600px] h-[300px] bg-red-600/20 rounded-full blur-[100px] pointer-events-none" />
 
-          <p className="relative text-xs sm:text-sm font-sans tracking-[0.25em] text-white/80 uppercase mb-4 drop-shadow-md">
-            Mepco Schlenk Engineering College (Autonomous), Sivakasi
-          </p>
-          
-          <h1 className="relative font-anton text-7xl sm:text-9xl md:text-[130px] tracking-[0.06em] text-white uppercase drop-shadow-[0_0_40px_rgba(255,255,255,0.3)] leading-none my-2">
-            PHOENIX
-          </h1>
-          
-          <p className="relative text-xs sm:text-sm font-sans tracking-[0.16em] sm:tracking-[0.2em] text-white/85 mt-4 whitespace-nowrap drop-shadow-md">
-            An Official Team Operating under the SAEINDIA Collegiate Club
-          </p>
-        </div>
-      )}
+        <p className="relative text-xs sm:text-sm font-sans tracking-[0.25em] text-white/80 uppercase mb-4 drop-shadow-md">
+          Mepco Schlenk Engineering College (Autonomous), Sivakasi
+        </p>
+
+        <h1 className="relative font-anton text-7xl sm:text-9xl md:text-[130px] tracking-[0.06em] text-white uppercase drop-shadow-[0_0_40px_rgba(255,255,255,0.3)] leading-none my-2">
+          PHOENIX
+        </h1>
+
+        <p className="relative text-xs sm:text-sm font-sans tracking-[0.16em] sm:tracking-[0.2em] text-white/85 mt-4 whitespace-nowrap drop-shadow-md">
+          An Official Team Operating under the SAEINDIA Collegiate Club
+        </p>
+      </div>
 
       {/* =========================================================================
-          STOP 02 / 05: INNOVATIVE HOLOGRAPHIC 3D DECK (NO CLICHE BOX!)
-          Interactive 3D Three.js models (UAV / Baja Buggy / Rover) with full-bleed
-          spatial HUD telemetry, real-time orbit controls, and live division switcher.
-          Lifted above bottom edge with pb-20/pb-24 for floating commander console.
+          STOP 02 / 05: INNOVATIVE HOLOGRAPHIC 3D DECK
           ========================================================================= */}
-      {currentStop === 2 && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center pt-16 pb-20 lg:pb-8 px-4 sm:px-6 lg:px-8 animate-hud-enter pointer-events-auto">
-          <HolographicInteractiveDeck onNavigate={onNavigate} />
-        </div>
-      )}
+      <div className={`${stopLayerClass(2)} flex items-center justify-center pt-16 pb-20 lg:pb-8 px-4 sm:px-6 lg:px-8`}>
+        <HolographicInteractiveDeck onNavigate={onNavigate} />
+      </div>
 
       {/* =========================================================================
-          STOP 03 / 05: STRATEGIC ALLIANCES & PATRONS (INNOVATIVE PATRONS NEXUS)
-          Features an interactive Orbital Synergy Radar & Digital Twin R&D Pipeline,
-          pulsing real-time telemetry, 60fps canvas node graph, and deep technical HUD.
+          STOP 03 / 05: STRATEGIC ALLIANCES & PATRONS
           ========================================================================= */}
-      {currentStop === 3 && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center pt-16 pb-20 lg:pb-8 px-4 sm:px-6 lg:px-8 animate-hud-enter pointer-events-auto">
-          <StrategicPatronsNexus onNavigate={onNavigate} />
-        </div>
-      )}
+      <div className={`${stopLayerClass(3)} flex items-center justify-center pt-16 pb-20 lg:pb-8 px-4 sm:px-6 lg:px-8`}>
+        <StrategicPatronsNexus onNavigate={onNavigate} />
+      </div>
 
       {/* =========================================================================
-          STOP 04 / 05: PROJECT UNDERTAKINGS (INTERACTIVE OPERATIONS HANGAR)
-          Features 4-Sector Tactical Matrix, Live 60fps Telemetry Canvas,
-          Authentic Engineering Photography, and Capabilities Integration.
+          STOP 04 / 05: PROJECT UNDERTAKINGS
           ========================================================================= */}
-      {currentStop === 4 && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center pt-16 pb-20 lg:pb-8 px-4 sm:px-6 lg:px-8 animate-hud-enter pointer-events-auto">
-          <ProjectUndertakingsHangar onNavigate={onNavigate} />
-        </div>
-      )}
+      <div className={`${stopLayerClass(4)} flex items-center justify-center pt-16 pb-20 lg:pb-8 px-4 sm:px-6 lg:px-8`}>
+        <ProjectUndertakingsHangar onNavigate={onNavigate} />
+      </div>
 
       {/* =========================================================================
-          STOP 05 / 05: EVENT PARTICIPATION 2027 (IMAGE 5 REFINED REPLICATION)
+          STOP 05 / 05: EVENT PARTICIPATION 2027
           ========================================================================= */}
-      {currentStop === 5 && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-4 sm:p-8 animate-hud-enter pointer-events-auto">
+      <div className={`${stopLayerClass(5)} flex flex-col items-center justify-center p-4 sm:p-8`}>
           
           {/* Dynamic Glowing Speed Loop (Red Ellipse SVG encircling the center) */}
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10 overflow-hidden">
@@ -493,7 +472,6 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
             </div>
           </div>
         </div>
-      )}
 
       {/* =========================================================================
           BOTTOM RIGHT: CLEAN STOP CONTROLLER PILL (< STOP 01 / 05 >)
