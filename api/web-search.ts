@@ -7,6 +7,12 @@ export interface WebSearchResult {
   domain: string;
 }
 
+const QUERY_STOP_WORDS = new Set([
+  'the', 'is', 'a', 'an', 'of', 'in', 'on', 'for', 'to', 'and', 'or', 'how', 'what',
+  'who', 'when', 'where', 'why', 'which', 'can', 'does', 'do', 'are', 'about', 'under',
+  'with', 'by', 'from', 'tell', 'me', 'explain', 'give', 'show', 'please'
+]);
+
 function decodeHtmlEntities(str: string): string {
   return str
     .replace(/&amp;/g, '&')
@@ -38,7 +44,7 @@ function unwrapDuckDuckGoUrl(rawHref: string): string {
   }
 }
 
-export function parseDuckDuckGoLiteHtml(html: string): WebSearchResult[] {
+export function parseDuckDuckGoLiteHtml(html: string, maxResults = 8): WebSearchResult[] {
   const results: WebSearchResult[] = [];
   const anchorRegex = /<a\b[^>]*class=['"][^'"]*result-link[^'"]*['"][^>]*>([\s\S]*?)<\/a>/gi;
   const snippetRegex = /<td\b[^>]*class=['"][^'"]*result-snippet[^'"]*['"][^>]*>([\s\S]*?)<\/td>/gi;
@@ -62,8 +68,8 @@ export function parseDuckDuckGoLiteHtml(html: string): WebSearchResult[] {
     snippets.push(stripTags(snipMatch[1]));
   }
 
-  const seenDomains = new Set<string>();
-  for (let i = 0; i < links.length && results.length < 6; i++) {
+  const seenUrls = new Set<string>();
+  for (let i = 0; i < links.length && results.length < maxResults; i++) {
     const { url, title } = links[i];
     const snippet = snippets[i] || '';
     if (!snippet || snippet.length < 20) continue;
@@ -73,24 +79,19 @@ export function parseDuckDuckGoLiteHtml(html: string): WebSearchResult[] {
     } catch {
       domain = 'web';
     }
-    const key = `${domain}:${title.slice(0, 28).toLowerCase()}`;
-    if (seenDomains.has(key)) continue;
-    seenDomains.add(key);
+    if (seenUrls.has(url)) continue;
+    seenUrls.add(url);
     results.push({ title, url, snippet, domain });
   }
 
   return results;
 }
 
-export async function performLiveWebSearch(query: string): Promise<WebSearchResult[]> {
-  const cleanQuery = query.trim();
-  if (!cleanQuery) return [];
-
+async function fetchDuckDuckGoLite(query: string, maxResults = 6): Promise<WebSearchResult[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 7500);
-
   try {
-    const ddgUrl = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(cleanQuery)}`;
+    const ddgUrl = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`;
     const response = await fetch(ddgUrl, {
       headers: {
         'User-Agent':
@@ -101,14 +102,85 @@ export async function performLiveWebSearch(query: string): Promise<WebSearchResu
     });
     if (response.ok) {
       const html = await response.text();
-      const parsed = parseDuckDuckGoLiteHtml(html);
-      if (parsed.length > 0) return parsed;
+      return parseDuckDuckGoLiteHtml(html, maxResults);
     }
   } catch {
-    // Fallback to Wikimedia search below
+    // ignore fetch error
   } finally {
     clearTimeout(timer);
   }
+  return [];
+}
+
+function getCoreTerms(query: string): string[] {
+  return query
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !QUERY_STOP_WORDS.has(w) && w !== 'mepco' && w !== 'schlenk' && w !== 'college');
+}
+
+export async function performLiveMepcoSearch(query: string): Promise<WebSearchResult[]> {
+  const cleanQuery = query.trim();
+  if (!cleanQuery) return [];
+
+  const coreTerms = getCoreTerms(cleanQuery);
+  const termsForSearch = coreTerms.length > 0 ? coreTerms.join(' ') : cleanQuery;
+
+  const [siteHits, collegeHits] = await Promise.allSettled([
+    fetchDuckDuckGoLite(`site:mepcoeng.ac.in ${termsForSearch}`, 8),
+    fetchDuckDuckGoLite(`${termsForSearch} "Mepco Schlenk Engineering College"`, 6)
+  ]);
+
+  const rawPool: WebSearchResult[] = [];
+  if (siteHits.status === 'fulfilled') rawPool.push(...siteHits.value);
+  if (collegeHits.status === 'fulfilled') rawPool.push(...collegeHits.value);
+
+  const scored: { item: WebSearchResult; score: number }[] = [];
+  const seenUrls = new Set<string>();
+
+  for (const item of rawPool) {
+    if (!item.url || seenUrls.has(item.url)) continue;
+    seenUrls.add(item.url);
+
+    const hay = `${item.title} ${item.snippet}`.toLowerCase();
+    // Ensure ALL core query terms actually appear in the hit (avoid unrelated PDFs)
+    if (coreTerms.length > 0 && !coreTerms.every((t) => hay.includes(t))) {
+      continue;
+    }
+
+    let score = 0;
+    if (item.domain.includes('mepcoeng.ac.in') || item.domain.includes('mepcoeng.irins.org')) score += 6;
+    if (hay.includes('mepco schlenk engineering college')) score += 10;
+    else if (hay.includes('mepco')) score += 6;
+    if (/\b(professor|head of|head in|principal|faculty|department of|hod|dean|placement|nirf|accredited|sivakasi)\b/i.test(hay)) {
+      score += 5;
+    }
+    if (/\b(is currently|is working as|is presently serving|areas of specialisation|research interests|years of teaching|ph\.d|personal information)\b/i.test(hay)) {
+      score += 7;
+    }
+    if (/\b(form 8|application filing receipt|agent number|patent আবেদন|দখল)\b/i.test(hay)) {
+      score -= 10;
+    }
+    if (/\b(kalasalingam|klu\.ac\.in|annamalai|psg)\b/i.test(hay) && !hay.includes('mepco')) {
+      score -= 8;
+    }
+
+    if (score >= 8) {
+      scored.push({ item, score });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, 5).map((s) => s.item);
+}
+
+export async function performLiveWebSearch(query: string): Promise<WebSearchResult[]> {
+  const cleanQuery = query.trim();
+  if (!cleanQuery) return [];
+
+  const ddgHits = await fetchDuckDuckGoLite(cleanQuery, 6);
+  if (ddgHits.length > 0) return ddgHits;
 
   try {
     const wikiRes = await fetch(
@@ -149,9 +221,15 @@ export default async function handler(
 
   const reqUrl = new URL(req.url || '/', 'http://localhost');
   const qParam = req.query?.q;
+  const scopeParam = req.query?.scope;
   const query = (Array.isArray(qParam) ? qParam[0] : qParam) || reqUrl.searchParams.get('q') || '';
+  const scope = (Array.isArray(scopeParam) ? scopeParam[0] : scopeParam) || reqUrl.searchParams.get('scope') || 'web';
 
-  const results = await performLiveWebSearch(query);
+  const results =
+    scope === 'mepco'
+      ? await performLiveMepcoSearch(query)
+      : await performLiveWebSearch(query);
+
   res.statusCode = 200;
-  res.end(JSON.stringify({ query, results }));
+  res.end(JSON.stringify({ query, scope, results }));
 }

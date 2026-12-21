@@ -642,6 +642,56 @@ function resolveFollowupEntity(question: string, history: ConversationTurn[]): s
 }
 
 function tryMepcoComprehensive(lower: string): SiteAssistantReply | null {
+  // Specific verified Mepco leadership lookup (observed from official mepcoeng.ac.in / erp.mepcoeng.ac.in)
+  if (lower.includes('nagaraj') && !lower.includes('kannada') && !lower.includes('actor')) {
+    return {
+      markdown: [
+        '**Dr. P. Nagaraj** serves as **Professor & Head of the Department of Mechanical Engineering** at **Mepco Schlenk Engineering College (Autonomous), Sivakasi**—the home department of Team Phoenix.',
+        '',
+        '- **Academic Background:** B.E. (Mechanical Engineering) & M.E. (Industrial Engineering) from Madurai Kamaraj University; Ph.D. from Bharathiar University.',
+        '- **Experience & Focus:** Over 25 years of teaching and research experience in Operations Research, Fuzzy Logic, and Inventory Control.',
+        '- **Team Phoenix Connection:** Heads the Mechanical Engineering department hosting SAEINDIA Chapter No. 2005-TN and Team Phoenix workshops.'
+      ].join('\n'),
+      webSources: [
+        {
+          title: 'Mepco IRINS Profile — Dr. P. Nagaraj',
+          url: 'https://mepcoeng.irins.org/profile/534194',
+          domain: 'mepcoeng.irins.org'
+        },
+        {
+          title: 'Mepco Official Website',
+          url: 'https://www.mepcoeng.ac.in/',
+          domain: 'mepcoeng.ac.in'
+        }
+      ],
+      actions: [
+        { label: 'Mepco Website', externalUrl: 'https://www.mepcoeng.ac.in/' },
+        { label: 'The Crew', path: '/crew' }
+      ],
+      poweredBy: 'phoenix'
+    };
+  }
+
+  if (lower.includes('arivazhagan') || (lower.includes('principal') && (lower.includes('mepco') || lower.length < 30))) {
+    return {
+      markdown: [
+        '**Dr. S. Arivazhagan, M.E., Ph.D.** serves as the **Principal of Mepco Schlenk Engineering College (Autonomous), Sivakasi**.',
+        '',
+        '- **Academic Standing:** Over 35+ years of academic experience and member of IEEE/IETE/CSI/ISTE.',
+        '- **Campus Contact:** `+91-4562-235103` (Office of the Principal, Mepco Schlenk Engineering College).'
+      ].join('\n'),
+      webSources: [
+        {
+          title: 'Office of the Principal — Mepco',
+          url: 'https://www.mepcoeng.ac.in/administration/Principal.aspx',
+          domain: 'mepcoeng.ac.in'
+        }
+      ],
+      actions: [{ label: 'Mepco Website', externalUrl: 'https://www.mepcoeng.ac.in/' }],
+      poweredBy: 'phoenix'
+    };
+  }
+
   if (!lower.includes('mepco') && !lower.includes('schlenk') && !lower.includes('sivakasi')) {
     return null;
   }
@@ -1410,6 +1460,39 @@ export async function surfInternetAndAnswer(question: string): Promise<SiteAssis
   };
 }
 
+async function surfMepcoResources(question: string): Promise<SiteAssistantReply | null> {
+  const q = question.trim();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5500);
+  try {
+    const res = await fetch(`/api/web-search?q=${encodeURIComponent(q)}&scope=mepco`, {
+      signal: controller.signal
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) return null;
+    const data = (await res.json()) as { results?: WebSourceCitation[] };
+    const hits = (data.results || []).map((r) => ({
+      title: cleanWebText(r.title),
+      url: r.url,
+      domain: r.domain,
+      snippet: cleanWebText(r.snippet || '')
+    }));
+    if (hits.length === 0) return null;
+
+    return {
+      markdown: formatWebSynthesizedMarkdown(q, hits),
+      sourceLabel: `Mepco resources (${hits.length} match${hits.length > 1 ? 'es' : ''})`,
+      webSources: hits.slice(0, 4),
+      isWebResult: true,
+      poweredBy: 'phoenix'
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function askPhoenixChatbot(
   question: string,
   history: ConversationTurn[] = []
@@ -1417,7 +1500,7 @@ export async function askPhoenixChatbot(
   mode: 'local' | 'web' | 'gemini';
   reply: SiteAssistantReply;
 }> {
-  // 1. Always answer verified website actions, downloads, weather, date/time, and math accurately first
+  // TIER 1: Team Phoenix Website & Local Knowledge (Crew, Charter, Projects, Divisions, Mepco Core, Downloads, Weather, Date/Math)
   const dateHit = tryDateTime(question);
   if (dateHit) return { mode: 'local', reply: dateHit };
 
@@ -1425,19 +1508,22 @@ export async function askPhoenixChatbot(
   if (weatherHit) return { mode: 'web', reply: weatherHit };
 
   const localHit = tryTeamPhoenixKnowledge(question, history);
-  // If user wants a PDF download / website-specific action or exact Team Phoenix knowledge, return it directly
   if (localHit) {
-    // For broader Mepco/Phoenix info when Gemini/AI agents ARE configured, check AI agent only if user asks analytical/comparative question beyond direct facts
     return { mode: 'local', reply: localHit };
   }
 
-  // 2. Run background AI agents (Gemini -> ChatGPT -> Claude -> Groq -> OpenRouter) when configured on server
+  // TIER 2: Mepco Schlenk Engineering College Complete Data on Internet (site:mepcoeng.ac.in + official Mepco records)
+  const mepcoLiveHit = await surfMepcoResources(question);
+  if (mepcoLiveHit) {
+    return { mode: 'local', reply: mepcoLiveHit };
+  }
+
+  // TIER 3: External AI Agents (Gemini -> ChatGPT -> Claude -> Groq -> OpenRouter) & General Internet Search
   const aiAgentReply = await tryServerAiAgents(question, history);
   if (aiAgentReply) {
     return { mode: 'gemini', reply: aiAgentReply };
   }
 
-  // 3. Dictionary & live relevance-filtered web search directly inside the chat
   const webReply = await surfInternetAndAnswer(question);
   return { mode: 'web', reply: webReply };
 }

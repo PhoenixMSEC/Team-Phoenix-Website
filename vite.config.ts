@@ -2,7 +2,7 @@ import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import fs from 'fs';
-import { performLiveWebSearch } from './api/web-search';
+import { performLiveWebSearch, performLiveMepcoSearch } from './api/web-search';
 import { queryGeminiBackend } from './api/ai-chat';
 
 process.env.BROWSERSLIST_ROOT_PATH = process.cwd();
@@ -52,12 +52,16 @@ function serverDatabasePlugin(): Plugin {
         try {
           const reqUrl = new URL(req.url || '/', 'http://localhost');
           const q = reqUrl.searchParams.get('q') || '';
-          const results = await performLiveWebSearch(q);
+          const scope = reqUrl.searchParams.get('scope') || 'web';
+          const results =
+            scope === 'mepco'
+              ? await performLiveMepcoSearch(q)
+              : await performLiveWebSearch(q);
           res.statusCode = 200;
-          res.end(JSON.stringify({ query: q, results }));
+          res.end(JSON.stringify({ query: q, scope, results }));
         } catch (err: any) {
           res.statusCode = 500;
-          res.end(JSON.stringify({ query: '', results: [], error: err?.message || 'Search error' }));
+          res.end(JSON.stringify({ query: '', scope: 'web', results: [], error: err?.message || 'Search error' }));
         }
       });
 
