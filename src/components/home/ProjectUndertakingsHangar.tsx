@@ -115,7 +115,7 @@ export const ProjectUndertakingsHangar: React.FC<ProjectUndertakingsHangarProps>
   }, [projects, activeProjectId]);
 
   return (
-    <div className="relative w-full h-full max-w-7xl xl:max-w-[1480px] mx-auto flex flex-col justify-between select-none font-mono text-white py-1">
+    <div className="relative w-full h-auto lg:h-full max-w-7xl xl:max-w-[1480px] mx-auto flex flex-col justify-between select-none font-mono text-white py-1">
 
       {/* =========================================================================
           TOP UNIFIED HEADER BAR (CLEAN TITLE ALONE — MATCHING STEP 02 & STEP 03)
@@ -137,7 +137,7 @@ export const ProjectUndertakingsHangar: React.FC<ProjectUndertakingsHangarProps>
         {/* =========================================================================
             LEFT 5 COLS: 4-PROJECT TACTICAL SELECTOR STACK
             ========================================================================= */}
-        <div className="lg:col-span-5 h-full min-h-[480px] flex flex-col gap-3 pointer-events-auto">
+        <div className="lg:col-span-5 lg:h-full lg:min-h-[480px] flex flex-col gap-2.5 sm:gap-3 pointer-events-auto">
           {projects.map((proj) => {
             const isActive = activeProjectId === proj.id;
             return (
@@ -211,7 +211,7 @@ export const ProjectUndertakingsHangar: React.FC<ProjectUndertakingsHangarProps>
             RIGHT 7 COLS: STREAMLINED PROJECT DOSSIER CARD
             Sequence: Top Bar -> Title & Authors -> Justified Prose -> Pure Image -> Specs -> Footer
             ========================================================================= */}
-        <div className="lg:col-span-7 relative rounded-2xl border border-white/15 bg-[#080a10]/95 backdrop-blur-2xl shadow-2xl p-5 text-left flex flex-col justify-between h-full min-h-[480px] gap-3 overflow-hidden pointer-events-auto">
+        <div className="lg:col-span-7 relative rounded-2xl border border-white/15 bg-[#080a10]/95 backdrop-blur-2xl shadow-2xl p-4 sm:p-5 text-left flex flex-col justify-between lg:h-full lg:min-h-[480px] gap-3 overflow-hidden pointer-events-auto">
 
           {/* Ambient Subtle Radial Accent */}
           <div

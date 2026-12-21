@@ -264,8 +264,8 @@ export const PhoenixAssistantWidget: React.FC<PhoenixAssistantWidgetProps> = ({
   };
 
   const positionClass = isHome
-    ? 'bottom-20 right-6 sm:bottom-8 sm:right-[218px]'
-    : 'bottom-6 right-6 sm:bottom-8 sm:right-8';
+    ? 'bottom-20 right-4 sm:bottom-8 sm:right-[218px]'
+    : 'bottom-5 right-4 sm:bottom-8 sm:right-8';
 
   const hasUserMessages = messages.some((m) => m.sender === 'user');
   const isExpandedPill = isLauncherHovered;
@@ -298,7 +298,7 @@ export const PhoenixAssistantWidget: React.FC<PhoenixAssistantWidgetProps> = ({
           onKeyDown={(e) => e.stopPropagation()}
           className={`fixed ${
             isHome ? 'bottom-32 sm:bottom-24' : 'bottom-20 sm:bottom-24'
-          } right-4 sm:right-8 z-40 w-[calc(100vw-2rem)] sm:w-[468px] h-[560px] max-h-[75vh] rounded-3xl border border-white/15 bg-[#07090f]/45 backdrop-blur-xl shadow-[0_28px_80px_rgba(0,0,0,0.82)] flex flex-col overflow-hidden animate-fade-in pointer-events-auto`}
+          } inset-x-3 sm:inset-x-auto sm:right-8 z-40 sm:w-[468px] h-[min(560px,calc(100dvh-13.5rem))] max-h-[calc(100dvh-13.5rem)] sm:max-h-[75vh] rounded-3xl border border-white/15 bg-[#07090f]/45 backdrop-blur-xl shadow-[0_28px_80px_rgba(0,0,0,0.82)] flex flex-col overflow-hidden animate-fade-in pointer-events-auto`}
         >
           {/* Minimal Chatbot Header */}
           <div className="px-4 py-3 border-b border-white/10 bg-white/[0.04] flex items-center justify-between shrink-0">

@@ -516,7 +516,7 @@ export const PhoenixOrgChartModal: React.FC<PhoenixOrgChartModalProps> = ({
         </div>
 
         {/* Scrollable Compact Chart Content */}
-        <div className="p-4 sm:p-5 overflow-y-auto">
+        <div className="p-3 sm:p-5 overflow-y-auto overscroll-contain">
           <PhoenixOrgChartContent onNavigate={onNavigate} onClose={onClose} compact />
         </div>
       </div>

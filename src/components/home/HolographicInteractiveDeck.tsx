@@ -1426,7 +1426,7 @@ export const HolographicInteractiveDeck: React.FC<HolographicInteractiveDeckProp
   return (
     <div 
       ref={containerRef}
-      className="relative w-full h-full min-h-[580px] max-w-7xl xl:max-w-[1480px] mx-auto flex flex-col justify-between py-1 select-none font-mono text-white"
+      className="relative w-full h-auto lg:h-full lg:min-h-[580px] max-w-7xl xl:max-w-[1480px] mx-auto flex flex-col justify-between py-1 select-none font-mono text-white"
     >
 
       {/* =======================================================================
@@ -1496,51 +1496,51 @@ export const HolographicInteractiveDeck: React.FC<HolographicInteractiveDeckProp
           </div>
 
           {/* RIGHT 7 COLS: UNIFIED TELEMETRY + LARGE PURE CAMPUS PHOTOS + 3D DOCK CUE */}
-          <div className="lg:col-span-7 z-20 flex flex-col justify-between gap-4 pointer-events-auto h-full max-h-[560px]">
+          <div className="lg:col-span-7 z-20 flex flex-col justify-between gap-4 pointer-events-auto lg:h-full lg:max-h-[560px]">
             
             {/* 1. Unified Precision Metric Strip */}
             <div className="grid grid-cols-3 divide-x divide-white/10 rounded-2xl border border-white/15 bg-[#080a10]/90 backdrop-blur-xl shadow-2xl overflow-hidden shrink-0">
-              <div className="relative px-4 py-3 flex items-center justify-between gap-2 group hover:bg-white/[0.03] transition-colors">
+              <div className="relative px-2.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-1.5 sm:gap-2 group hover:bg-white/[0.03] transition-colors">
                 <span className="absolute inset-x-0 top-0 h-0.5 bg-sky-400/70" />
-                <div>
-                  <span className="text-[9.5px] font-mono text-sky-400 font-bold uppercase tracking-wider block">Established</span>
-                  <span className="font-['Space_Grotesk'] text-2xl sm:text-3xl font-bold text-white tabular-nums leading-tight">2005</span>
-                  <span className="text-[10px] font-sans text-neutral-400 block">Chapter Legacy &bull; 2005-TN</span>
+                <div className="min-w-0">
+                  <span className="text-[8.5px] sm:text-[9.5px] font-mono text-sky-400 font-bold uppercase tracking-wider block truncate">Established</span>
+                  <span className="font-['Space_Grotesk'] text-xl sm:text-3xl font-bold text-white tabular-nums leading-tight">2005</span>
+                  <span className="text-[9px] sm:text-[10px] font-sans text-neutral-400 block truncate">Chapter 2005-TN</span>
                 </div>
-                <div className="w-9 h-9 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-center shrink-0">
+                <div className="hidden sm:flex w-9 h-9 rounded-xl bg-sky-500/10 border border-sky-500/25 items-center justify-center shrink-0">
                   <Calendar className="w-4 h-4 text-sky-400" />
                 </div>
               </div>
 
-              <div className="relative px-4 py-3 flex items-center justify-between gap-2 group hover:bg-white/[0.03] transition-colors">
+              <div className="relative px-2.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-1.5 sm:gap-2 group hover:bg-white/[0.03] transition-colors">
                 <span className="absolute inset-x-0 top-0 h-0.5 bg-amber-400/70" />
-                <div>
-                  <span className="text-[9.5px] font-mono text-amber-400 font-bold uppercase tracking-wider block">Members</span>
-                  <span className="font-['Space_Grotesk'] text-2xl sm:text-3xl font-bold text-amber-400 tabular-nums leading-tight">50+</span>
-                  <span className="text-[10px] font-sans text-neutral-400 block">Student Engineers</span>
+                <div className="min-w-0">
+                  <span className="text-[8.5px] sm:text-[9.5px] font-mono text-amber-400 font-bold uppercase tracking-wider block truncate">Members</span>
+                  <span className="font-['Space_Grotesk'] text-xl sm:text-3xl font-bold text-amber-400 tabular-nums leading-tight">50+</span>
+                  <span className="text-[9px] sm:text-[10px] font-sans text-neutral-400 block truncate">Engineers</span>
                 </div>
-                <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center shrink-0">
+                <div className="hidden sm:flex w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/25 items-center justify-center shrink-0">
                   <Users className="w-4 h-4 text-amber-400" />
                 </div>
               </div>
 
-              <div className="relative px-4 py-3 flex items-center justify-between gap-2 group hover:bg-white/[0.03] transition-colors">
+              <div className="relative px-2.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-1.5 sm:gap-2 group hover:bg-white/[0.03] transition-colors">
                 <span className="absolute inset-x-0 top-0 h-0.5 bg-emerald-400/70" />
-                <div>
-                  <span className="text-[9.5px] font-mono text-emerald-400 font-bold uppercase tracking-wider block">Awards</span>
-                  <span className="font-['Space_Grotesk'] text-2xl sm:text-3xl font-bold text-emerald-400 tabular-nums leading-tight">60+</span>
-                  <span className="text-[10px] font-sans text-neutral-400 block">National Podiums</span>
+                <div className="min-w-0">
+                  <span className="text-[8.5px] sm:text-[9.5px] font-mono text-emerald-400 font-bold uppercase tracking-wider block truncate">Awards</span>
+                  <span className="font-['Space_Grotesk'] text-xl sm:text-3xl font-bold text-emerald-400 tabular-nums leading-tight">60+</span>
+                  <span className="text-[9px] sm:text-[10px] font-sans text-neutral-400 block truncate">National Podiums</span>
                 </div>
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
+                <div className="hidden sm:flex w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/25 items-center justify-center shrink-0">
                   <Award className="w-4 h-4 text-emerald-400" />
                 </div>
               </div>
             </div>
 
             {/* 2. Expanded Dual-Campus Gallery (Pure photographs inside boxes, zero overlaid text) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1 min-h-[260px]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1 min-h-[200px] sm:min-h-[260px]">
               {/* Photo 1: Mepco Main Campus */}
-              <div className="relative rounded-2xl border border-white/15 hover:border-amber-500/50 bg-[#080a10] overflow-hidden shadow-2xl h-64 sm:h-full min-h-[260px] group transition-colors">
+              <div className="relative rounded-2xl border border-white/15 hover:border-amber-500/50 bg-[#080a10] overflow-hidden shadow-2xl h-48 sm:h-full sm:min-h-[260px] group transition-colors">
                 <img 
                   src="/assets/images/mepco-main-building-front.jpg" 
                   alt="Mepco Schlenk Engineering College Main Campus" 
@@ -1549,7 +1549,7 @@ export const HolographicInteractiveDeck: React.FC<HolographicInteractiveDeckProp
               </div>
 
               {/* Photo 2: Department of Mechanical Engineering */}
-              <div className="relative rounded-2xl border border-white/15 hover:border-amber-500/50 bg-[#080a10] overflow-hidden shadow-2xl h-64 sm:h-full min-h-[260px] group transition-colors">
+              <div className="relative rounded-2xl border border-white/15 hover:border-amber-500/50 bg-[#080a10] overflow-hidden shadow-2xl h-48 sm:h-full sm:min-h-[260px] group transition-colors">
                 <img 
                   src="/assets/images/mepco-mechanical-dept.jpg" 
                   alt="Department of Mechanical Engineering Building" 
@@ -1675,7 +1675,7 @@ export const HolographicInteractiveDeck: React.FC<HolographicInteractiveDeckProp
 
           {/* RIGHT 8 COLS: EXPANSIVE BORDERLESS 3D HOLOGRAM STAGE (CENTERED & UNCUT) */}
           <div 
-            className="lg:col-span-8 relative h-[460px] sm:h-[520px] lg:h-[560px] flex items-center justify-center cursor-grab active:cursor-grabbing pointer-events-auto overflow-visible"
+            className="lg:col-span-8 relative h-[300px] sm:h-[440px] lg:h-[560px] flex items-center justify-center cursor-grab active:cursor-grabbing pointer-events-auto overflow-visible"
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}

@@ -177,7 +177,7 @@ export const StrategicPatronsNexus: React.FC<StrategicPatronsNexusProps> = ({ on
         {/* =========================================================================
             LEFT 6 COLS: THE LIVING TECH TREE
             ========================================================================= */}
-        <div className="lg:col-span-6 h-full min-h-[480px] relative flex items-center justify-center pointer-events-auto rounded-2xl border border-white/15 bg-[#080a10]/75 backdrop-blur-xl p-2 overflow-hidden shadow-2xl">
+        <div className="lg:col-span-6 h-[320px] sm:h-[420px] lg:h-full lg:min-h-[480px] relative flex items-center justify-center pointer-events-auto rounded-2xl border border-white/15 bg-[#080a10]/75 backdrop-blur-xl p-2 overflow-hidden shadow-2xl">
           
           {/* Ambient Canopy Radial Aura */}
           <div 
@@ -764,7 +764,7 @@ export const StrategicPatronsNexus: React.FC<StrategicPatronsNexusProps> = ({ on
             RIGHT 6 COLS: STREAMLINED PATRON PROFILE CARD
             Clean sequence: Header -> Logo & Expanded Copy -> Pure Image -> Specs -> Footer
             ========================================================================= */}
-        <div className="lg:col-span-6 relative rounded-2xl border border-white/15 bg-[#080a10]/95 backdrop-blur-2xl shadow-2xl p-5 text-left flex flex-col justify-between h-full min-h-[480px] gap-3 overflow-hidden pointer-events-auto">
+        <div className="lg:col-span-6 relative rounded-2xl border border-white/15 bg-[#080a10]/95 backdrop-blur-2xl shadow-2xl p-4 sm:p-5 text-left flex flex-col justify-between lg:h-full lg:min-h-[480px] gap-3 overflow-hidden pointer-events-auto">
           
           {/* Ambient Subtle Radial Accent */}
           <div 

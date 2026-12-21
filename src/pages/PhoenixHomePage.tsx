@@ -124,6 +124,18 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
         return;
       }
 
+      // Allow scrolling inside Stops 02-04 on smaller screens when content overflows vertically
+      const scrollableStop = target?.closest('[data-stop-scroll="true"]') as HTMLElement | null;
+      if (scrollableStop && scrollableStop.scrollHeight > scrollableStop.clientHeight + 4) {
+        const atTop = scrollableStop.scrollTop <= 2;
+        const atBottom =
+          scrollableStop.scrollTop + scrollableStop.clientHeight >= scrollableStop.scrollHeight - 2;
+        if ((e.deltaY > 0 && !atBottom) || (e.deltaY < 0 && !atTop)) {
+          deltaAccumulator = 0;
+          return;
+        }
+      }
+
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.4) {
         return;
       }
@@ -241,6 +253,16 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
     };
 
     const handleTouchEnd = (e: TouchEvent) => {
+      const scrollableStop = (e.target as HTMLElement | null)?.closest('[data-stop-scroll="true"]') as HTMLElement | null;
+      if (scrollableStop && scrollableStop.scrollHeight > scrollableStop.clientHeight + 4) {
+        const atTop = scrollableStop.scrollTop <= 2;
+        const atBottom =
+          scrollableStop.scrollTop + scrollableStop.clientHeight >= scrollableStop.scrollHeight - 2;
+        if ((e.changedTouches?.[0] && touchStartY - e.changedTouches[0].clientY > 0 && !atBottom) ||
+            (e.changedTouches?.[0] && touchStartY - e.changedTouches[0].clientY < 0 && !atTop)) {
+          return;
+        }
+      }
       if (e.changedTouches && e.changedTouches.length > 0) {
         const touchEndY = e.changedTouches[0].clientY;
         const diffY = touchStartY - touchEndY;
@@ -347,10 +369,10 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
       {/* =========================================================================
           STOP 01: OPENING HERO CARD (SILKY IN-PLACE CROSSFADE)
           ========================================================================= */}
-      <div className={`${stopLayerClass(1)} flex flex-col items-center justify-center text-center px-4 pointer-events-none`}>
-        <div className="absolute w-[600px] h-[300px] bg-red-600/20 rounded-full blur-[100px] pointer-events-none" />
+      <div className={`${stopLayerClass(1)} flex flex-col items-center justify-center text-center px-5 pointer-events-none`}>
+        <div className="absolute w-[340px] sm:w-[600px] h-[220px] sm:h-[300px] bg-red-600/20 rounded-full blur-[90px] sm:blur-[100px] pointer-events-none" />
 
-        <p className="relative text-xs sm:text-sm font-sans tracking-[0.25em] text-white/80 uppercase mb-4 drop-shadow-md">
+        <p className="relative text-[10.5px] sm:text-sm font-sans tracking-[0.18em] sm:tracking-[0.25em] text-white/80 uppercase mb-3 sm:mb-4 drop-shadow-md max-w-[92vw] leading-relaxed">
           Mepco Schlenk Engineering College (Autonomous), Sivakasi
         </p>
 
@@ -358,7 +380,7 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
           PHOENIX
         </h1>
 
-        <p className="relative text-xs sm:text-sm font-sans tracking-[0.16em] sm:tracking-[0.2em] text-white/85 mt-4 whitespace-nowrap drop-shadow-md">
+        <p className="relative text-[11px] sm:text-sm font-sans tracking-[0.1em] sm:tracking-[0.2em] text-white/85 mt-3 sm:mt-4 sm:whitespace-nowrap max-w-[92vw] leading-relaxed drop-shadow-md">
           An Official Team Operating under the SAEINDIA Collegiate Club
         </p>
       </div>
@@ -366,21 +388,30 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
       {/* =========================================================================
           STOP 02 / 05: INNOVATIVE HOLOGRAPHIC 3D DECK
           ========================================================================= */}
-      <div className={`${stopLayerClass(2)} flex items-center justify-center pt-16 pb-20 lg:pb-8 px-4 sm:px-6 lg:px-8`}>
+      <div
+        data-stop-scroll="true"
+        className={`${stopLayerClass(2)} flex items-start lg:items-center justify-center overflow-y-auto lg:overflow-hidden overscroll-contain pt-20 pb-28 lg:pt-16 lg:pb-8 px-4 sm:px-6 lg:px-8`}
+      >
         <HolographicInteractiveDeck onNavigate={onNavigate} />
       </div>
 
       {/* =========================================================================
           STOP 03 / 05: STRATEGIC ALLIANCES & PATRONS
           ========================================================================= */}
-      <div className={`${stopLayerClass(3)} flex items-center justify-center pt-16 pb-20 lg:pb-8 px-4 sm:px-6 lg:px-8`}>
+      <div
+        data-stop-scroll="true"
+        className={`${stopLayerClass(3)} flex items-start lg:items-center justify-center overflow-y-auto lg:overflow-hidden overscroll-contain pt-20 pb-28 lg:pt-16 lg:pb-8 px-4 sm:px-6 lg:px-8`}
+      >
         <StrategicPatronsNexus onNavigate={onNavigate} />
       </div>
 
       {/* =========================================================================
           STOP 04 / 05: PROJECT UNDERTAKINGS
           ========================================================================= */}
-      <div className={`${stopLayerClass(4)} flex items-center justify-center pt-16 pb-20 lg:pb-8 px-4 sm:px-6 lg:px-8`}>
+      <div
+        data-stop-scroll="true"
+        className={`${stopLayerClass(4)} flex items-start lg:items-center justify-center overflow-y-auto lg:overflow-hidden overscroll-contain pt-20 pb-28 lg:pt-16 lg:pb-8 px-4 sm:px-6 lg:px-8`}
+      >
         <ProjectUndertakingsHangar onNavigate={onNavigate} />
       </div>
 
@@ -392,7 +423,7 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
           {/* Dynamic Glowing Speed Loop (Red Ellipse SVG encircling the center) */}
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10 overflow-hidden">
             <svg 
-              className="w-[1100px] h-[550px] max-w-none animate-speed-loop opacity-70"
+              className="w-[540px] sm:w-[900px] lg:w-[1100px] h-[300px] sm:h-[460px] lg:h-[550px] max-w-none animate-speed-loop opacity-70"
               viewBox="0 0 1000 500" 
               fill="none" 
               xmlns="http://www.w3.org/2000/svg"
@@ -434,8 +465,8 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
             </div>
 
             {/* Giant Fluid Typography: Want to Explore more? */}
-            <div className="relative my-2">
-              <h2 className="font-racing-italics text-5xl sm:text-7xl md:text-8xl lg:text-[96px] tracking-tight text-white uppercase italic drop-shadow-[0_0_45px_rgba(255,255,255,0.4)] leading-tight">
+            <div className="relative my-2 px-2">
+              <h2 className="font-racing-italics text-4xl sm:text-7xl md:text-8xl lg:text-[96px] tracking-tight text-white uppercase italic drop-shadow-[0_0_45px_rgba(255,255,255,0.4)] leading-tight">
                 Want to Explore more?
               </h2>
             </div>
