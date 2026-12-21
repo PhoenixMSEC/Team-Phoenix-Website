@@ -241,6 +241,15 @@ export const PhoenixAssistantWidget: React.FC<PhoenixAssistantWidgetProps> = ({
 
   const handleAction = (act: AssistantAction) => {
     soundEngine.playClick();
+    if (act.downloadUrl) {
+      const a = document.createElement('a');
+      a.href = act.downloadUrl;
+      a.download = act.downloadFilename || 'Team-Phoenix-Document.pdf';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return;
+    }
     if (act.externalUrl) {
       window.open(act.externalUrl, '_blank', 'noopener,noreferrer');
       return;

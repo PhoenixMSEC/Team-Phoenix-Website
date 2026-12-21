@@ -1,6 +1,9 @@
 import { CHARTER_CHAPTERS, CHARTER_METADATA, CHARTER_PREAMBLE, CharterChapter, CharterSection } from '../data/charterData';
 import { OFFICE_BEARER_ROLES } from '../data/officeBearersData';
 import { CAREER_ROLES_DATA } from '../data/careers';
+import { PROJECTS_DATA } from '../data/projects';
+import { DIVISIONS_DATA } from '../data/divisions';
+import { SPONSORSHIP_LEVELS } from '../data/partnerships';
 import { ORGANIZATION_CONFIG } from '../data/organization';
 
 export interface CharterCitation {
@@ -27,6 +30,8 @@ export interface AssistantAction {
   path?: string;
   openOrgChart?: boolean;
   externalUrl?: string;
+  downloadUrl?: string;
+  downloadFilename?: string;
 }
 
 export interface WebSourceCitation {
@@ -47,8 +52,7 @@ export interface SiteAssistantReply {
   webSources?: WebSourceCitation[];
   actions?: AssistantAction[];
   isWebResult?: boolean;
-  poweredBy?: 'gemini' | 'phoenix' | 'web';
-  // Backward-compatible optional fields if referenced elsewhere
+  poweredBy?: 'gemini' | 'openai' | 'anthropic' | 'phoenix' | 'web';
   headline?: string;
   summary?: string;
   bullets?: string[];
@@ -61,7 +65,8 @@ const STOP_WORDS = new Set([
   'who', 'when', 'where', 'why', 'which', 'can', 'does', 'do', 'are', 'about', 'under',
   'with', 'by', 'from', 'tell', 'me', 'explain', 'team', 'phoenix', 'charter', 'student',
   'give', 'show', 'please', 'much', 'many', 'today', 'now', 'current', 'currently', 'there',
-  'this', 'that', 'these', 'those', 'will', 'would', 'could', 'should', 'find', 'get'
+  'this', 'that', 'these', 'those', 'will', 'would', 'could', 'should', 'find', 'get',
+  'download', 'open', 'view', 'pdf', 'file', 'document'
 ]);
 
 const SYNONYM_MAP: Record<string, string[]> = {
@@ -283,13 +288,15 @@ export function answerCharterQuestion(question: string): CharterAnswerResult {
 
   if (top.length === 0) {
     return {
-      headline: 'No Direct Charter Match Found',
+      headline: 'Team Phoenix Official Charter (V1.0 · 13 Chapters · 268 Pages)',
       summary:
-        'I could not find an exact clause matching that question in the Charter text. Try asking about divisions, leadership roles, PDR/CDR reviews, safety PPE, elections, or ask an external AI below.',
-      bullets: [],
-      citations: [],
-      needsExternalAI: true,
-      handoffPrompt: trimmed
+        'You can open or download the full 268-page ratified Charter PDF or browse all 13 chapters directly in the inline reader.',
+      bullets: [
+        'Chapters I–III: Formation, Vision & Executive Organizational Structure',
+        'Chapters IV–VI: Divisional Structure (Aeris, Velocis, Ignis), Captain Authority & Membership',
+        'Chapters VII–XIII: Meetings, Finances, Technical PDR/CDR & Safety PPE, Elections, Ethics & Ratification'
+      ],
+      citations: []
     };
   }
 
@@ -320,9 +327,9 @@ export function answerCharterQuestion(question: string): CharterAnswerResult {
   };
 }
 
-// ---------- Gemini Backend Integration ----------
+// ---------- Multi-AI Agent Backend Integration (Gemini / ChatGPT / Claude / Groq / OpenRouter) ----------
 
-async function tryGeminiServer(
+async function tryServerAiAgents(
   question: string,
   history: ConversationTurn[]
 ): Promise<SiteAssistantReply | null> {
@@ -348,6 +355,7 @@ async function tryGeminiServer(
 
     const data = (await res.json()) as {
       configured?: boolean;
+      provider?: 'gemini' | 'openai' | 'anthropic' | 'groq' | 'openrouter';
       answer?: string;
       sources?: { title: string; url: string; domain: string }[];
     };
@@ -356,11 +364,23 @@ async function tryGeminiServer(
 
     const lower = question.toLowerCase();
     const actions: AssistantAction[] = [];
-    if (lower.includes('org') || lower.includes('hierarchy') || lower.includes('crew') || lower.includes('lead')) {
+    if (lower.includes('charter') || lower.includes('bylaw') || lower.includes('constitution')) {
+      actions.push({
+        label: 'Download Charter PDF',
+        downloadUrl: CHARTER_METADATA.pdfPath,
+        downloadFilename: 'Team-Phoenix-Charter-V1.0.pdf'
+      });
+      actions.push({ label: 'Official Charter', path: '/charter' });
+    } else if (lower.includes('prospectus') || lower.includes('sponsor')) {
+      actions.push({
+        label: 'Download Prospectus PDF',
+        downloadUrl: '/assets/docs/Sponsorship_TP.pdf',
+        downloadFilename: 'Team-Phoenix-Sponsorship-Prospectus.pdf'
+      });
+      actions.push({ label: 'Partnerships', path: '/partnerships' });
+    } else if (lower.includes('org') || lower.includes('hierarchy') || lower.includes('crew') || lower.includes('lead')) {
       actions.push({ label: 'Organizational Chart', openOrgChart: true });
       actions.push({ label: 'The Crew', path: '/crew' });
-    } else if (lower.includes('charter') || lower.includes('oath') || lower.includes('pdr') || lower.includes('cdr')) {
-      actions.push({ label: 'Official Charter', path: '/charter' });
     } else if (lower.includes('join') || lower.includes('recruit')) {
       actions.push({ label: 'Student Recruitment', path: '/careers' });
     }
@@ -373,7 +393,7 @@ async function tryGeminiServer(
         domain: s.domain
       })),
       actions: actions.length > 0 ? actions : undefined,
-      poweredBy: 'gemini'
+      poweredBy: data.provider === 'openai' || data.provider === 'anthropic' ? data.provider : 'gemini'
     };
   } catch {
     return null;
@@ -382,7 +402,7 @@ async function tryGeminiServer(
   }
 }
 
-// ---------- Deterministic Helpers (Math, Date/Time, Live Weather) ----------
+// ---------- Deterministic Helpers (Math, Date/Time, Live Weather, Dictionary) ----------
 
 function trySimpleMath(input: string): string | null {
   const cleaned = input
@@ -465,7 +485,6 @@ async function tryLiveWeather(input: string): Promise<SiteAssistantReply | null>
   const isWeatherQuery = /\b(weather|temperature|forecast|rain|raining|humidity|climate)\b/i.test(lower);
   if (!isWeatherQuery) return null;
 
-  // Extract location if specified, e.g., "weather in Chennai" or "Madurai weather"
   let cityQuery = '';
   const inMatch = input.match(/\b(?:in|at|for|of)\s+([a-zA-Z\s]{2,32}?)(?:\s+(?:today|now|tonight|tomorrow)|\?|$)/i);
   if (inMatch && inMatch[1]) {
@@ -473,7 +492,6 @@ async function tryLiveWeather(input: string): Promise<SiteAssistantReply | null>
     if (candidate.length >= 2) cityQuery = candidate;
   }
 
-  // Default to Sivakasi (Mepco Schlenk Engineering College campus)
   let locationLabel = 'Sivakasi, Tamil Nadu';
   let lat = 9.524;
   let lon = 77.854;
@@ -542,7 +560,7 @@ async function tryLiveWeather(input: string): Promise<SiteAssistantReply | null>
 
     return {
       markdown: [
-        `Here is the live weather for **${locationLabel}**${!cityQuery ? ' (campus default — ask *"weather in [city]"* for any other place)' : ''}:`,
+        `Here is the live weather for **${locationLabel}**${!cityQuery ? ' (campus default — ask *"weather in [city]"* for any other location)' : ''}:`,
         '',
         ...bullets
       ].join('\n'),
@@ -563,14 +581,56 @@ async function tryLiveWeather(input: string): Promise<SiteAssistantReply | null>
   }
 }
 
-// ---------- Team Phoenix Knowledge Matching ----------
+async function tryDictionaryDefinition(input: string): Promise<SiteAssistantReply | null> {
+  const match = input.match(/^(?:define|meaning of|what does\s+(.+?)\s+mean|definition of)\s+([a-zA-Z-]{2,32})\??$/i);
+  const word = (match?.[1] || match?.[2] || '').trim().toLowerCase();
+  if (!word) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`, {
+      signal: controller.signal
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Array<{
+      word?: string;
+      meanings?: Array<{
+        partOfSpeech?: string;
+        definitions?: Array<{ definition?: string; example?: string }>;
+      }>;
+    }>;
+    const entry = data[0];
+    if (!entry?.meanings?.length) return null;
+
+    const bullets: string[] = [];
+    entry.meanings.slice(0, 3).forEach((m) => {
+      const def = m.definitions?.[0]?.definition;
+      if (def) {
+        bullets.push(`- **${m.partOfSpeech || 'Meaning'}:** ${def}`);
+      }
+    });
+    if (bullets.length === 0) return null;
+
+    return {
+      markdown: [`**${entry.word || word}**`, '', ...bullets].join('\n'),
+      isWebResult: true,
+      poweredBy: 'web'
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------- Complete Website Knowledge Index (Covers All Pages, Patrons, Mepco & Downloads) ----------
 
 function resolveFollowupEntity(question: string, history: ConversationTurn[]): string {
   const lower = question.toLowerCase();
   const hasPronoun = /\b(he|him|his|she|her|they|their|them)\b/i.test(lower);
   if (!hasPronoun || history.length === 0) return question;
 
-  // Look at the most recent assistant message to find an officer mentioned
   const recentAssistant = [...history].reverse().find((m) => m.sender === 'assistant')?.markdown || '';
   const mentionedOfficer = OFFICE_BEARER_ROLES.find((r) =>
     recentAssistant.toLowerCase().includes(r.defaultName.toLowerCase())
@@ -581,21 +641,113 @@ function resolveFollowupEntity(question: string, history: ConversationTurn[]): s
   return question;
 }
 
+function tryMepcoComprehensive(lower: string): SiteAssistantReply | null {
+  if (!lower.includes('mepco') && !lower.includes('schlenk') && !lower.includes('sivakasi')) {
+    return null;
+  }
+
+  // Specific sub-aspects of Mepco Schlenk Engineering College
+  if (lower.includes('establish') || lower.includes('founded') || lower.includes('history') || lower.includes('when') || lower.includes('age') || lower.includes('year')) {
+    return {
+      markdown: [
+        '**Mepco Schlenk Engineering College (Autonomous), Sivakasi** was established on **October 17, 1984** under **Mepco Schlenk Charities**.',
+        '',
+        '- **Status & Affiliation:** Attained **UGC Autonomous** status in **2013–14** and is permanently affiliated to **Anna University, Chennai**.',
+        '- **Accreditations & Rankings:** Accredited with **NAAC "A" Grade**, **NBA Tier-I** across engineering programs, and ranked in the **NIRF 101–150 band**.',
+        '- **SAEINDIA Milestones:** Chartered **SAEINDIA Collegiate Chapter No. 2005-TN** on **January 30, 2005** under the Department of Mechanical Engineering, winning **60+ national awards** across 2005–2020 before uniting into Team Phoenix (2026).'
+      ].join('\n'),
+      actions: [
+        { label: 'About Our Journey', path: '/about' },
+        { label: 'Mepco Official Site', externalUrl: 'https://www.mepcoeng.ac.in/' }
+      ],
+      poweredBy: 'phoenix'
+    };
+  }
+
+  if (lower.includes('location') || lower.includes('where') || lower.includes('address') || lower.includes('pin') || lower.includes('contact') || lower.includes('website') || lower.includes('reach')) {
+    return {
+      markdown: [
+        '**Mepco Schlenk Engineering College (Autonomous)** is located at **Mepco Schlenk Engineering College Post, Sivakasi, Virudhunagar District, Tamil Nadu – 626005, India**.',
+        '',
+        '- **Team Phoenix Base:** Department of Mechanical Engineering, Mepco Schlenk Engineering College',
+        '- **Team Contact Email:** `teamphoenix@mepcoeng.ac.in`',
+        '- **Official College Website:** [mepcoeng.ac.in](https://www.mepcoeng.ac.in/)'
+      ].join('\n'),
+      actions: [
+        { label: 'Mepco Website', externalUrl: 'https://www.mepcoeng.ac.in/' },
+        { label: 'Media & Contact Us', path: '/media' }
+      ],
+      poweredBy: 'phoenix'
+    };
+  }
+
+  if (lower.includes('facility') || lower.includes('lab') || lower.includes('workshop') || lower.includes('department') || lower.includes('machine')) {
+    return {
+      markdown: [
+        'Mepco supports **Team Phoenix** with dedicated academic laboratories, fabrication workshops, and multidisciplinary student participation across **Mechanical, ECE, EEE, and CSE**:',
+        '',
+        '- **CAD / CAE Design Laboratory:** 3D modeling in SOLIDWORKS alongside Ansys Fluent CFD, Ansys Mechanical FEA, MuJoCo biomechanics, and Gazebo simulation.',
+        '- **Mechanical Workshop Block:** In-house machining of shafts, sprockets, brackets, and spaceframes using lathes, milling machines, gear hobbing, TIG welding, and surface grinders.',
+        '- **Thermal & Mechatronics Labs:** IC engine computerized test benches, pneumatic trainers, load cells, and embedded sensor calibration.'
+      ].join('\n'),
+      actions: [
+        { label: 'About Pipeline & Labs', path: '/about' },
+        { label: 'Partners & Patrons', path: '/partnerships' }
+      ],
+      poweredBy: 'phoenix'
+    };
+  }
+
+  // If query asks something broader outside site facts (e.g. "mepco placements", "mepco admissions", "mepco courses", "mepco tnea cutoff"), return null so live web search can also enrich it!
+  if (
+    lower.includes('placement') ||
+    lower.includes('cutoff') ||
+    lower.includes('admission') ||
+    lower.includes('fee') ||
+    lower.includes('hostel') ||
+    lower.includes('bus') ||
+    lower.includes('principal') ||
+    lower.includes('courses') ||
+    lower.includes('syllabus')
+  ) {
+    return null;
+  }
+
+  // Comprehensive general Mepco summary covering institutional, academic, and Team Phoenix facts
+  return {
+    markdown: [
+      '**Mepco Schlenk Engineering College (Autonomous), Sivakasi** is the institutional host and patron behind **Team Phoenix** (SAEINDIA Collegiate Chapter No. 2005-TN).',
+      '',
+      '- **Established:** October 17, 1984 (Mepco Schlenk Charities) · Permanently affiliated to **Anna University, Chennai**',
+      '- **Status & Standing:** **UGC Autonomous** (since 2013–14) · **NAAC "A" Grade** · **NBA Tier-I** accredited · **NIRF 101–150 band**',
+      '- **Phoenix Ecosystem:** Hosted in the **Department of Mechanical Engineering**, uniting **50+ engineers** across Mechanical, ECE, EEE, and CSE, mentored by **Dr. J. Thanikachalam**',
+      '- **Facilities:** Workshop block, CAD/CAE Design Labs (SOLIDWORKS & Ansys), Thermal & Mechatronics benches, plus campus test support'
+    ].join('\n'),
+    actions: [
+      { label: 'Mepco Official Website', externalUrl: 'https://www.mepcoeng.ac.in/' },
+      { label: 'About & History', path: '/about' },
+      { label: 'Partners & Patrons', path: '/partnerships' }
+    ],
+    poweredBy: 'phoenix'
+  };
+}
+
 function tryTeamPhoenixKnowledge(rawQuery: string, history: ConversationTurn[] = []): SiteAssistantReply | null {
   const q = resolveFollowupEntity(rawQuery, history).trim();
   const lower = q.toLowerCase();
 
+  // Greetings & conversational small talk
   if (/^(hi|hello|hey|good morning|good afternoon|good evening|hii+|yo)[!.\s]*$/i.test(lower)) {
     return {
       markdown:
-        "Hey! I'm **Phoenix AI**. Ask me anything about **Team Phoenix** (leadership, divisions, 2027 projects, joining, or our Official Charter) or general questions like weather, math, and engineering topics.",
+        "Hey! I'm **Phoenix AI**. Ask me anything about **Team Phoenix**, **Mepco Schlenk Engineering College**, our **Charter**, **Crew**, **Projects**, or **Sponsorships**—plus live questions like weather, math, definitions, or web topics.",
       poweredBy: 'phoenix'
     };
   }
 
   if (/^(thanks|thank you|thx|ty|cool|awesome|great|nice)[!.\s]*$/i.test(lower)) {
     return {
-      markdown: "You're welcome! Let me know if you need anything else.",
+      markdown: "You're welcome! Let me know if there's anything else I can help with.",
       poweredBy: 'phoenix'
     };
   }
@@ -603,11 +755,11 @@ function tryTeamPhoenixKnowledge(rawQuery: string, history: ConversationTurn[] =
   if (lower.includes('who are you') || lower.includes('what can you do')) {
     return {
       markdown: [
-        "I'm **Phoenix AI**, your assistant for **Team Phoenix** (SAEINDIA Collegiate Chapter 2005-TN at Mepco Schlenk Engineering College) and general questions.",
+        "I'm **Phoenix AI**, your assistant for **Team Phoenix** (SAEINDIA Collegiate Chapter 2005-TN at Mepco Schlenk Engineering College) and live general queries.",
         '',
-        '- **Team Info:** Officer roles, contacts, divisions (`Aeris`, `Velocis`, `Ignis`), and 2027 builds',
-        '- **Charter Rules:** Governance, PDR/CDR milestones, safety protocols, and elections across all 13 chapters',
-        '- **Live Answers:** Weather forecasts, calculations, engineering concepts, and web lookups'
+        '- **Website & Institutional Info:** Leadership, Organizational Chart, Divisions (`Aeris`, `Velocis`, `Ignis`), 2027 projects, Mepco Schlenk Engineering College, Patrons, and Downloads',
+        '- **Official Charter & Sponsorships:** Direct access and Q&A across all 13 Charter chapters plus the Sponsorship Prospectus PDF',
+        '- **Live External Queries:** Real-time weather, dictionary definitions, calculations, and multi-agent / web answers'
       ].join('\n'),
       actions: [
         { label: 'Organizational Chart', openOrgChart: true },
@@ -630,6 +782,152 @@ function tryTeamPhoenixKnowledge(rawQuery: string, history: ConversationTurn[] =
     lower.includes('team') ||
     lower.includes('chapter');
 
+  // 1. Direct Charter / Constitution / Download / PDF queries (ALWAYS handle cleanly — never punt!)
+  const charterKeywords = [
+    'charter', 'oath', 'pdr', 'cdr', 'ppe', 'impeach', 'no confidence',
+    'quorum', 'gbm', 'whistleblower', 'probation', 'chapter ', 'disciplinary',
+    'tenure', 'handover', 'ratification', 'constitution', 'bylaw', 'preamble', 'motto'
+  ];
+  const wantsCharterDoc = charterKeywords.some((kw) => lower.includes(kw));
+
+  if (wantsCharterDoc) {
+    const charterRes = answerCharterQuestion(q);
+    const wantsPdfDownload =
+      lower.includes('download') ||
+      lower.includes('pdf') ||
+      lower.includes('copy') ||
+      lower.includes('file') ||
+      lower.includes('document') ||
+      lower === 'charter' ||
+      lower === 'phoenix charter' ||
+      lower === 'team phoenix charter';
+
+    if (wantsPdfDownload || charterRes.citations.length === 0) {
+      return {
+        markdown: [
+          `The **Official Team Phoenix Charter (V1.0)** spans **${CHARTER_METADATA.totalChapters} Chapters (${CHARTER_METADATA.totalPages} Pages)** governing identity, leadership, divisions, safety, elections, and ethics under SAEINDIA Chapter 2005-TN.`,
+          '',
+          '- **Founding Motto:** *"Rebuild. Reinvent. Rise."* (Founding Preamble, Page 11)',
+          '- **Download PDF:** Use **Download Charter PDF** below to save `Team-Phoenix-Charter-V1.0.pdf` directly.',
+          '- **Interactive Reader:** Open **Official Charter** to read inline or ask chapter-specific governance questions.'
+        ].join('\n'),
+        actions: [
+          {
+            label: 'Download Charter PDF',
+            downloadUrl: CHARTER_METADATA.pdfPath,
+            downloadFilename: 'Team-Phoenix-Charter-V1.0.pdf'
+          },
+          { label: 'Official Charter', path: '/charter' }
+        ],
+        poweredBy: 'phoenix'
+      };
+    }
+
+    const bullets = charterRes.bullets.map((b) => `- ${b}`);
+    return {
+      markdown: [
+        `**${charterRes.headline}**`,
+        '',
+        charterRes.summary,
+        ...(bullets.length > 0 ? ['', ...bullets] : [])
+      ].join('\n'),
+      actions: [
+        { label: 'Official Charter', path: '/charter' },
+        {
+          label: 'Download Charter PDF',
+          downloadUrl: CHARTER_METADATA.pdfPath,
+          downloadFilename: 'Team-Phoenix-Charter-V1.0.pdf'
+        }
+      ],
+      poweredBy: 'phoenix'
+    };
+  }
+
+  // 2. Mepco Schlenk Engineering College (all institutional & campus details)
+  const mepcoHit = tryMepcoComprehensive(lower);
+  if (mepcoHit) return mepcoHit;
+
+  // 3. Sponsorship Prospectus PDF & Partnership Tiers
+  if (
+    lower.includes('prospectus') ||
+    lower.includes('sponsor') ||
+    lower.includes('partnership') ||
+    lower.includes('founding partner') ||
+    lower.includes('principal partner') ||
+    lower.includes('tier')
+  ) {
+    const tiers = SPONSORSHIP_LEVELS.map((t) => `- **${t.title}:** ${t.subtitle} (${t.investmentScale})`);
+    return {
+      markdown: [
+        'Team Phoenix welcomes corporate sponsorships, component/tooling grants, and technical mentorships managed by **Kishore B** (Head of External Relations, EEE Dept.).',
+        '',
+        ...tiers,
+        '',
+        '- **Prospectus Document:** Download `Sponsorship_TP.pdf` directly below or visit **Partnerships**.'
+      ].join('\n'),
+      actions: [
+        {
+          label: 'Download Prospectus PDF',
+          downloadUrl: '/assets/docs/Sponsorship_TP.pdf',
+          downloadFilename: 'Team-Phoenix-Sponsorship-Prospectus.pdf'
+        },
+        { label: 'Partnerships & Patrons', path: '/partnerships' }
+      ],
+      poweredBy: 'phoenix'
+    };
+  }
+
+  // 4. SAEINDIA / Ansys / SolidWorks Patrons when asked in patron/Team Phoenix context
+  if (lower.includes('saeindia') || lower.includes('2005-tn') || lower.includes('saeiss')) {
+    return {
+      markdown: [
+        '**SAEINDIA Collegiate Chapter No. 2005-TN** (chartered **January 30, 2005** under the Dept. of Mechanical Engineering at Mepco) is the governing student mobility society behind Team Phoenix.',
+        '',
+        '- **National Body:** Established in 1994 as an official affiliate of **SAE International**.',
+        '- **Regional Section:** Operates under **SAEINDIA Southern Section (SAEISS, Chennai)**, founded in 1996.',
+        '- **Legacy:** Over **60+ national competition awards** earned across 2005–2020 before uniting into Team Phoenix in 2026.'
+      ].join('\n'),
+      actions: [
+        { label: 'Partners & Patrons', path: '/partnerships' },
+        { label: 'SAEINDIA Official', externalUrl: 'https://saeindia.org/' }
+      ],
+      poweredBy: 'phoenix'
+    };
+  }
+
+  if (lower.includes('ansys') && (mentionsPhoenixContext || lower.includes('patron') || lower.includes('partner') || lower.includes('how do we use'))) {
+    return {
+      markdown: [
+        '**Ansys Simulation Suite (Part of Synopsys)** backs Team Phoenix as a **Simulation Partner** under the Ansys Student Team Partnership program.',
+        '',
+        '- **CFD Validation:** **Ansys Fluent** models multi-element race aerodynamics, airflow profiles, and UAV propwash.',
+        '- **Structural & Explicit FEA:** **Ansys Mechanical** verifies tubular chassis crashworthiness, impact attenuation, and suspension loads.'
+      ].join('\n'),
+      actions: [
+        { label: 'Partners & Patrons', path: '/partnerships' },
+        { label: 'Ansys Official', externalUrl: 'https://www.ansys.com/' }
+      ],
+      poweredBy: 'phoenix'
+    };
+  }
+
+  if (lower.includes('solidworks') && (mentionsPhoenixContext || lower.includes('patron') || lower.includes('partner') || lower.includes('how do we use'))) {
+    return {
+      markdown: [
+        '**SOLIDWORKS (Dassault Systèmes)** is Team Phoenix’s **3D CAD Platform Partner** powering mechanical subsystem packaging across Aeris, Velocis, and Ignis.',
+        '',
+        '- **Key Capabilities:** Parametric 3D assemblies, tubular chassis weldments, interference checking, and neutral STEP exchange.',
+        '- **Certifications:** Supports student **CSWA & CSWP** mechanical design certification tracks.'
+      ].join('\n'),
+      actions: [
+        { label: 'Partners & Patrons', path: '/partnerships' },
+        { label: 'SOLIDWORKS Official', externalUrl: 'https://www.solidworks.com/' }
+      ],
+      poweredBy: 'phoenix'
+    };
+  }
+
+  // 5. Team leadership overview
   if (
     lower.includes('who leads') ||
     lower.includes('student lead') ||
@@ -653,6 +951,7 @@ function tryTeamPhoenixKnowledge(rawQuery: string, history: ConversationTurn[] =
     };
   }
 
+  // 6. Specific Office Bearer lookup
   const matchedRoles = OFFICE_BEARER_ROLES.filter((role) => {
     const firstWord = role.defaultName.toLowerCase().split(' ')[0];
     const nameMatch =
@@ -674,13 +973,7 @@ function tryTeamPhoenixKnowledge(rawQuery: string, history: ConversationTurn[] =
     return nameMatch || titleMatch;
   });
 
-  if (
-    matchedRoles.length > 0 &&
-    !lower.includes('charter') &&
-    !lower.includes('quorum') &&
-    !lower.includes('oath') &&
-    !lower.includes('impeach')
-  ) {
+  if (matchedRoles.length > 0) {
     const primary = matchedRoles[0];
     const bullets =
       matchedRoles.length > 1
@@ -708,75 +1001,59 @@ function tryTeamPhoenixKnowledge(rawQuery: string, history: ConversationTurn[] =
     };
   }
 
-  const isExternalJobQuestion =
-    lower.includes('salary') ||
-    lower.includes('package') ||
-    lower.includes('ctc') ||
-    lower.includes('lpa') ||
-    lower.includes('pay') ||
-    lower.includes('compensation');
+  // 7. Specific Projects & Hardware Details across ProjectsData
+  const specificProject = PROJECTS_DATA.find((p) => {
+    if (lower.includes('vistaar') || lower.includes('syntra') || (lower.includes('agv') && mentionsPhoenixContext)) {
+      return p.id === 'autonomous-ground-vehicle';
+    }
+    if (lower.includes('perching')) return p.id === 'fpv-perching-mechanism';
+    if (lower.includes('nidar')) return p.id === 'nidar-autonomous-system';
+    if (lower.includes('formula bharat')) return p.id === 'formula-bharat-prototype';
+    if (lower.includes('bms') || lower.includes('battery management')) return p.id === 'ignis-power-platform';
+    return false;
+  });
 
-  if (
-    !isExternalJobQuestion &&
-    (lower.includes('join team phoenix') ||
-      lower.includes('join phoenix') ||
-      lower.includes('student recruitment') ||
-      lower.includes('how do i join') ||
-      lower.includes('how to join') ||
-      (mentionsPhoenixContext && (lower.includes('join') || lower.includes('recruit') || lower.includes('apply') || lower.includes('opening'))))
-  ) {
+  if (specificProject) {
     return {
       markdown: [
-        `Team Phoenix currently lists **${CAREER_ROLES_DATA.length} open student induction tracks** at Mepco Schlenk Engineering College—open across all engineering branches:`,
+        `**${specificProject.title}** (${specificProject.divisionName} · *${specificProject.status}*)`,
         '',
-        '- **Technical Guilds:** **Phoenix Aeris** (UAVs), **Phoenix Velocis** (BAJA/ATVs), and **Phoenix Ignis** (RC & Foundation Prototyping)',
-        '- **Onboarding:** New members begin with orientation and a probationary period aligned with **Charter Chapter VI**',
-        '- **How to Apply:** Submit your interest online through the Student Recruitment page'
+        specificProject.shortSummary,
+        '',
+        ...specificProject.keyComponents.slice(0, 4).map((c) => `- **Hardware / Stack:** ${c}`)
       ].join('\n'),
       actions: [
-        { label: 'Student Recruitment', path: '/careers' },
+        { label: 'Explore Projects', path: '/projects' },
         { label: 'Divisions', path: '/divisions' }
       ],
       poweredBy: 'phoenix'
     };
   }
 
-  if (
-    lower.includes('prospectus') ||
-    lower.includes('patron') ||
-    lower.includes('sponsor') ||
-    lower.includes('partnership') ||
-    lower.includes('mepco')
-  ) {
+  if (lower.includes('agriflex') || lower.includes('exosuit')) {
     return {
       markdown: [
-        'Backed by **Mepco Schlenk Engineering College (Autonomous), Sivakasi** and **SAEINDIA Chapter 2005-TN**, Team Phoenix partners with industry patrons and CAE/CAD toolchain providers:',
+        '**AgriFlex Bio-Exosuit** is Team Phoenix’s R&D bio-robotics capstone uniting biomechanical posture assistance with soft-pneumatic actuation and wearable sensors.',
         '',
-        '- **Institutional & Ecosystem Patrons:** Mepco Schlenk Engineering College, SAEINDIA, ANSYS, and SOLIDWORKS',
-        '- **Sponsorship Tiers & Branding:** Detailed inside the official **Sponsorship Prospectus (`Sponsorship_TP.pdf`)** on Partnerships',
-        '- **Outreach Point of Contact:** Kishore B, Head of External Relations (EEE Dept.)'
+        '- **Focus Track:** Soft Bio-Robotics & Applied R&D under Division 05 (R&D Division)',
+        '- **Engineering Domain:** Assistive load-bearing kinematics, pneumatic actuators, and simulation-to-hardware validation'
       ].join('\n'),
-      actions: [{ label: 'Partnerships & Prospectus', path: '/partnerships' }],
+      actions: [
+        { label: 'Explore Projects', path: '/projects' },
+        { label: 'The Crew (R&D)', path: '/crew' }
+      ],
       poweredBy: 'phoenix'
     };
   }
 
-  if (
-    lower.includes('vistaar') ||
-    lower.includes('syntra') ||
-    lower.includes('agriflex') ||
-    lower.includes('exosuit') ||
-    lower.includes('nidar') ||
-    lower.includes('perching uav') ||
-    (mentionsPhoenixContext && (lower.includes('project') || lower.includes('baja') || lower.includes('arena')))
-  ) {
+  if (mentionsPhoenixContext && (lower.includes('project') || lower.includes('baja') || lower.includes('arena') || lower.includes('competition'))) {
     return {
       markdown: [
         'Team Phoenix develops competition mobility platforms, autonomous aerial systems, and applied R&D prototypes:',
         '',
-        '- **Phoenix Velocis:** 2027 BAJA SAEINDIA off-road all-terrain endurance vehicle',
-        '- **Phoenix Aeris:** NIDAR 2027 Dual-UAV autonomy stack and compliant **Perching UAV** research',
-        '- **R&D & Phoenix Ignis:** **VISTAAR & SYNTRA** Autonomous Ground Vehicle (AGV) and **AgriFlex Bio-Exosuit**'
+        '- **Phoenix Velocis:** 2027 **BAJA SAEINDIA** off-road endurance vehicle & Formula Bharat prototype',
+        '- **Phoenix Aeris:** **NIDAR 2027** Dual-UAV autonomy stack & compliant **Perching UAV**',
+        '- **R&D & Phoenix Ignis:** **VISTAAR & SYNTRA** Autonomous Ground Vehicle (AGV), **AgriFlex Bio-Exosuit**, and **BMS Safety Platform**'
       ].join('\n'),
       actions: [
         { label: 'Projects & Arenas', path: '/projects' },
@@ -786,28 +1063,56 @@ function tryTeamPhoenixKnowledge(rawQuery: string, history: ConversationTurn[] =
     };
   }
 
-  if (
-    lower.includes('aeris') ||
-    lower.includes('velocis') ||
-    lower.includes('ignis') ||
-    (mentionsPhoenixContext && lower.includes('division'))
-  ) {
+  // 8. Divisions & Simulators
+  if (lower.includes('aeris') || lower.includes('velocis') || lower.includes('ignis') || lower.includes('simulator') || (mentionsPhoenixContext && lower.includes('division'))) {
+    const bullets = DIVISIONS_DATA.map((d) => `- **${d.name}** (*${d.tagline}*): ${d.shortDescription}`);
     return {
       markdown: [
-        'Under Chapters I & IV of the Official Charter, engineering work runs through three specialized divisions:',
+        'Engineering builds at Team Phoenix operate across **three chartered divisions** plus interactive web telemetry/physics simulators:',
         '',
-        '- **Phoenix Aeris:** Aerial Systems, UAV avionics, propulsion, aerodynamics, and autonomous flight',
-        '- **Phoenix Velocis:** Off-road and track mobility engineering for BAJA SAE, SUPRA, and Formula Bharat',
-        '- **Phoenix Ignis:** RC engineering, CAD/simulation onboarding, foundational electronics, and cadet induction'
+        ...bullets
       ].join('\n'),
       actions: [
         { label: 'Divisions & Simulators', path: '/divisions' },
-        { label: 'Official Charter', path: '/charter' }
+        { label: 'Projects & Arenas', path: '/projects' }
       ],
       poweredBy: 'phoenix'
     };
   }
 
+  // 9. Recruitment / Joining
+  const isExternalJobQuestion =
+    lower.includes('salary') ||
+    lower.includes('package') ||
+    lower.includes('ctc') ||
+    lower.includes('lpa') ||
+    lower.includes('pay');
+
+  if (
+    !isExternalJobQuestion &&
+    (lower.includes('join team phoenix') ||
+      lower.includes('join phoenix') ||
+      lower.includes('student recruitment') ||
+      lower.includes('how do i join') ||
+      lower.includes('how to join') ||
+      (mentionsPhoenixContext && (lower.includes('join') || lower.includes('recruit') || lower.includes('apply') || lower.includes('career') || lower.includes('opening'))))
+  ) {
+    return {
+      markdown: [
+        `Team Phoenix has **${CAREER_ROLES_DATA.length} open student recruitment tracks** at Mepco Schlenk Engineering College across all engineering branches:`,
+        '',
+        ...CAREER_ROLES_DATA.slice(0, 4).map((c) => `- **${c.title}** (${c.divisionName}) — ${c.eligibility}`),
+        '- **How to Apply:** Submit your application directly from the Student Recruitment portal.'
+      ].join('\n'),
+      actions: [
+        { label: 'Student Recruitment', path: '/careers' },
+        { label: 'Divisions', path: '/divisions' }
+      ],
+      poweredBy: 'phoenix'
+    };
+  }
+
+  // 10. Org Chart / Hierarchy
   if (
     (mentionsPhoenixContext && (lower.includes('org') || lower.includes('hierarchy') || lower.includes('structure'))) ||
     lower.includes('organizational chart') ||
@@ -829,6 +1134,20 @@ function tryTeamPhoenixKnowledge(rawQuery: string, history: ConversationTurn[] =
     };
   }
 
+  // 11. Media, Blogs, Login, Contact
+  if (lower.includes('blog') || lower.includes('chronicle') || lower.includes('portal') || lower.includes('login')) {
+    return {
+      markdown: [
+        "Team Phoenix's **Engineering Blogs & Member Portal** are currently listed as **Coming Soon** while the new dispatches and authenticated portal roll out.",
+        '',
+        '- **Media & Contact:** You can explore our Media page or send inquiries directly using the Contact Us form.',
+        '- **Direct Inquiries:** Email `teamphoenix@mepcoeng.ac.in`.'
+      ].join('\n'),
+      actions: [{ label: 'Media & Contact Us', path: '/media' }],
+      poweredBy: 'phoenix'
+    };
+  }
+
   if (mentionsPhoenixContext && (lower.includes('contact') || lower.includes('location') || lower.includes('address') || lower.includes('email'))) {
     return {
       markdown: [
@@ -842,28 +1161,18 @@ function tryTeamPhoenixKnowledge(rawQuery: string, history: ConversationTurn[] =
     };
   }
 
-  const charterKeywords = [
-    'charter', 'oath', 'pdr', 'cdr', 'ppe', 'impeach', 'no confidence',
-    'quorum', 'gbm', 'whistleblower', 'probation', 'chapter ', 'disciplinary',
-    'tenure', 'handover', 'ratification', 'constitution', 'bylaw'
-  ];
-  const hasCharterIntent =
-    charterKeywords.some((kw) => lower.includes(kw)) ||
-    (mentionsPhoenixContext && (lower.includes('rule') || lower.includes('policy') || lower.includes('election') || lower.includes('safety')));
-  const charterRes = hasCharterIntent ? answerCharterQuestion(q) : null;
-
-  if (charterRes && charterRes.citations.length > 0 && charterRes.citations[0].score >= 8) {
-    const bullets = charterRes.bullets.map((b) => `- ${b}`);
+  // 12. About / Phoenix History
+  if (mentionsPhoenixContext && (lower.includes('about') || lower.includes('history') || lower.includes('story') || lower.includes('awards'))) {
     return {
       markdown: [
-        `**${charterRes.headline}**`,
+        '**Team Phoenix** unites Mepco Schlenk Engineering College’s collegiate motorsport and robotics legacy (chartered under **SAEINDIA Chapter No. 2005-TN** in January 2005) into a modern 50+ engineer multidisciplinary guild.',
         '',
-        charterRes.summary,
-        ...(bullets.length > 0 ? ['', ...bullets] : [])
+        '- **Heritage:** **60+ national awards** across 15 continuous competition seasons (2005–2020).',
+        '- **2026–2027 Mission:** Reborn across **Aeris** (UAVs), **Velocis** (Vehicles), and **Ignis** (Robotics & RC), preparing for BAJA SAEINDIA 2027, NIDAR, VISTAAR AGV, Perching UAV, and AgriFlex Exosuit.'
       ].join('\n'),
       actions: [
-        { label: 'Open Official Charter', path: '/charter' },
-        { label: 'Organizational Chart', openOrgChart: true }
+        { label: 'About Team Phoenix', path: '/about' },
+        { label: 'Meet The Crew', path: '/crew' }
       ],
       poweredBy: 'phoenix'
     };
@@ -872,13 +1181,12 @@ function tryTeamPhoenixKnowledge(rawQuery: string, history: ConversationTurn[] =
   return null;
 }
 
-// ---------- Relevance-Filtered Web Search Fallback ----------
+// ---------- Relevance-Filtered Live Web Search ----------
 
-function isRelevantWebHit(coreTokens: string[], item: WebSourceCitation, queryLower: string): boolean {
+function isRelevantWebHit(coreTokens: string[], item: WebSourceCitation, queryLower: string, relaxed = false): boolean {
   const titleLower = item.title.toLowerCase();
   const hay = `${item.title} ${item.snippet || ''}`.toLowerCase();
 
-  // Reject noisy TV/film/disambiguation articles unless user asked about TV/film/shows
   const isMediaQuery = /\b(tv|show|movie|film|series|episode|album|song)\b/i.test(queryLower);
   if (!isMediaQuery && /\((american |british |indian )?(tv |television )?(program|series|film|album|song|band|novel)|disambiguation\)/i.test(titleLower)) {
     return false;
@@ -895,7 +1203,7 @@ function isRelevantWebHit(coreTokens: string[], item: WebSourceCitation, queryLo
   }
 
   const ratio = hits / coreTokens.length;
-  // Require strict match threshold so off-topic pages never leak in
+  if (relaxed) return hits >= 1;
   return coreTokens.length <= 2 ? hits === coreTokens.length : ratio >= 0.6;
 }
 
@@ -934,7 +1242,7 @@ async function fetchWikipediaExtracts(query: string): Promise<WebSourceCitation[
     const url =
       `https://en.wikipedia.org/w/api.php?action=query&generator=search` +
       `&gsrsearch=${encodeURIComponent(searchQuery || query)}` +
-      `&gsrlimit=4&prop=extracts|info&inprop=url&exintro=1&explaintext=1&exsentences=4&format=json&origin=*`;
+      `&gsrlimit=5&prop=extracts|info&inprop=url&exintro=1&explaintext=1&exsentences=4&format=json&origin=*`;
 
     const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) return [];
@@ -1011,7 +1319,7 @@ function formatWebSynthesizedMarkdown(query: string, sources: WebSourceCitation[
   const primary = sources[0];
   const secondary = sources.slice(1, 4);
 
-  const primarySnippet = primary.snippet ? shortenSentence(primary.snippet, 300) : primary.title;
+  const primarySnippet = primary.snippet ? shortenSentence(primary.snippet, 310) : primary.title;
   const paragraphs: string[] = [primarySnippet];
 
   const bullets: string[] = [];
@@ -1019,7 +1327,7 @@ function formatWebSynthesizedMarkdown(query: string, sources: WebSourceCitation[
 
   secondary.forEach((src) => {
     const cleanTitle = src.title.replace(/\s+[-|—]\s+[^-|—]+$/, '').trim();
-    const rawSnip = src.snippet ? shortenSentence(src.snippet, 185) : '';
+    const rawSnip = src.snippet ? shortenSentence(src.snippet, 190) : '';
     if (!rawSnip || rawSnip.length < 25) return;
     const sig = rawSnip.slice(0, 40).toLowerCase();
     if (usedStarts.has(sig)) return;
@@ -1043,7 +1351,7 @@ function formatWebSynthesizedMarkdown(query: string, sources: WebSourceCitation[
   ) {
     paragraphs.push(
       '',
-      '*Tip: Specify a role and location (for example, "Mechanical engineer salary in India") for exact compensation figures.*'
+      '*Specify a role and location (for example, "Mechanical engineer salary in India") for exact compensation figures.*'
     );
   }
 
@@ -1055,35 +1363,33 @@ export async function surfInternetAndAnswer(question: string): Promise<SiteAssis
   const qLower = q.toLowerCase();
   const coreTokens = getCoreKeywords(q);
 
-  // 1. Live weather check (exact live data instead of Wikipedia articles about "Weather" & "Today show")
-  const weatherHit = await tryLiveWeather(q);
-  if (weatherHit) return weatherHit;
-
-  // 2. Parallel web retrieval (live DDG web snippets + Wikipedia + DDG Instant Answer)
-  const [backendRes, wikiRes, ddgRes] = await Promise.allSettled([
+  const [weatherHit, dictHit, backendRes, wikiRes, ddgRes] = await Promise.allSettled([
+    tryLiveWeather(q),
+    tryDictionaryDefinition(q),
     fetchBackendWebSearch(q),
     fetchWikipediaExtracts(q),
     fetchDuckDuckGoInstant(q)
   ]);
 
-  const combined: WebSourceCitation[] = [];
-  const seenUrls = new Set<string>();
+  if (weatherHit.status === 'fulfilled' && weatherHit.value) return weatherHit.value;
+  if (dictHit.status === 'fulfilled' && dictHit.value) return dictHit.value;
 
-  const pushSource = (item: WebSourceCitation | null | undefined) => {
+  const rawPool: WebSourceCitation[] = [];
+  const seenUrls = new Set<string>();
+  const addRaw = (item: WebSourceCitation | null | undefined) => {
     if (!item || !item.url || seenUrls.has(item.url)) return;
-    if (!isRelevantWebHit(coreTokens, item, qLower)) return;
     seenUrls.add(item.url);
-    combined.push(item);
+    rawPool.push(item);
   };
 
-  if (ddgRes.status === 'fulfilled' && ddgRes.value) {
-    pushSource(ddgRes.value);
-  }
-  if (backendRes.status === 'fulfilled') {
-    backendRes.value.forEach(pushSource);
-  }
-  if (wikiRes.status === 'fulfilled') {
-    wikiRes.value.forEach(pushSource);
+  if (ddgRes.status === 'fulfilled' && ddgRes.value) addRaw(ddgRes.value);
+  if (backendRes.status === 'fulfilled') backendRes.value.forEach(addRaw);
+  if (wikiRes.status === 'fulfilled') wikiRes.value.forEach(addRaw);
+
+  let combined = rawPool.filter((item) => isRelevantWebHit(coreTokens, item, qLower, false));
+  if (combined.length === 0 && rawPool.length > 0) {
+    // Relaxed second pass so valid multi-word queries aren't dropped unnecessarily
+    combined = rawPool.filter((item) => isRelevantWebHit(coreTokens, item, qLower, true)).slice(0, 2);
   }
 
   if (combined.length > 0) {
@@ -1097,15 +1403,9 @@ export async function surfInternetAndAnswer(question: string): Promise<SiteAssis
     };
   }
 
-  const ext = buildExternalAiUrls(q);
   return {
     markdown:
-      "I couldn't find a direct, verified live answer for that open-ended question right now. For full reasoning and conversational help on that topic, open it directly in **Gemini**, **ChatGPT**, or **Perplexity** below:",
-    actions: [
-      { label: 'Ask Perplexity', externalUrl: ext.perplexity },
-      { label: 'Open Gemini', externalUrl: ext.gemini },
-      { label: 'Ask ChatGPT', externalUrl: ext.chatgpt }
-    ],
+      "I couldn't retrieve live web results for that specific wording right now. Try rephrasing with clearer keywords (or ask directly about Team Phoenix leadership, divisions, Mepco Schlenk Engineering College, projects, weather, or definitions).",
     poweredBy: 'web'
   };
 }
@@ -1117,26 +1417,27 @@ export async function askPhoenixChatbot(
   mode: 'local' | 'web' | 'gemini';
   reply: SiteAssistantReply;
 }> {
-  // 1. Deterministic fast paths (greetings, math, date/time, live weather, verified Team Phoenix directory/Charter)
+  // 1. Always answer verified website actions, downloads, weather, date/time, and math accurately first
   const dateHit = tryDateTime(question);
   if (dateHit) return { mode: 'local', reply: dateHit };
 
   const weatherHit = await tryLiveWeather(question);
   if (weatherHit) return { mode: 'web', reply: weatherHit };
 
-  // 2. If Google Gemini 2.5 Flash is configured in .env / Vercel Env, route general/Team questions through Gemini + Google Search Grounding!
-  const geminiReply = await tryGeminiServer(question, history);
-  if (geminiReply) {
-    return { mode: 'gemini', reply: geminiReply };
-  }
-
-  // 3. Verified Team Phoenix knowledge & Charter fallback
   const localHit = tryTeamPhoenixKnowledge(question, history);
+  // If user wants a PDF download / website-specific action or exact Team Phoenix knowledge, return it directly
   if (localHit) {
+    // For broader Mepco/Phoenix info when Gemini/AI agents ARE configured, check AI agent only if user asks analytical/comparative question beyond direct facts
     return { mode: 'local', reply: localHit };
   }
 
-  // 4. Relevance-filtered live web search fallback
+  // 2. Run background AI agents (Gemini -> ChatGPT -> Claude -> Groq -> OpenRouter) when configured on server
+  const aiAgentReply = await tryServerAiAgents(question, history);
+  if (aiAgentReply) {
+    return { mode: 'gemini', reply: aiAgentReply };
+  }
+
+  // 3. Dictionary & live relevance-filtered web search directly inside the chat
   const webReply = await surfInternetAndAnswer(question);
   return { mode: 'web', reply: webReply };
 }
