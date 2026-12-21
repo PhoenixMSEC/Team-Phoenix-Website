@@ -108,15 +108,15 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
     });
   };
 
-  // 1-swipe = 1-stop responsive trackpad & mouse-wheel handler
+  // Calibrated 1-swipe = 1-stop trackpad controller using smoothed velocity & active-motion gating
   useEffect(() => {
     let deltaAccumulator = 0;
-    let silenceTimer: ReturnType<typeof setTimeout> | null = null;
     let accResetTimer: ReturnType<typeof setTimeout> | null = null;
     let gestureConsumed = false;
     let lockedUntil = 0;
     let lastDir = 0;
-    let prevAbsDelta = 0;
+    let lastActiveTime = 0;
+    let emaAbsDelta = 0;
 
     const handleWheel = (e: WheelEvent) => {
       const target = e.target as HTMLElement | null;
@@ -131,38 +131,34 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
       const now = Date.now();
       const absDelta = Math.abs(e.deltaY);
       const dir = Math.sign(e.deltaY);
-      if (absDelta < 2 || dir === 0) return;
+      if (absDelta < 1.5 || dir === 0) return;
 
-      // Only active non-dust wheel motion (> 5px) extends trailing inertia timer
-      if (absDelta >= 5) {
-        if (silenceTimer) clearTimeout(silenceTimer);
-        silenceTimer = setTimeout(() => {
-          deltaAccumulator = 0;
-          gestureConsumed = false;
-          prevAbsDelta = 0;
-        }, 140);
+      emaAbsDelta = emaAbsDelta === 0 ? absDelta : emaAbsDelta * 0.65 + absDelta * 0.35;
+
+      // Active motion gap > 130ms (ignoring tiny < 7px macOS momentum dust) signals finger lift / new swipe
+      const activeGap = now - lastActiveTime;
+      if (absDelta >= 7) {
+        lastActiveTime = now;
       }
 
-      // During 480ms transition animation, clamp accumulator cleanly
       if (now < lockedUntil) {
         deltaAccumulator = 0;
-        prevAbsDelta = absDelta;
         return;
       }
 
-      // Reject strictly decaying momentum tail of the previous swipe, but unlock immediately on ANY new swipe impulse
       if (gestureConsumed) {
-        const isOppositeDir = dir !== lastDir;
-        const isNewImpulse = absDelta >= 14 && absDelta > prevAbsDelta + 4;
-        if (!isOppositeDir && !isNewImpulse) {
-          prevAbsDelta = absDelta;
+        const isOppositeDir = dir !== lastDir && absDelta >= 10;
+        const isVelocitySurge = absDelta >= 22 && absDelta > emaAbsDelta * 1.9;
+        const isCleanPause = activeGap > 130 && absDelta >= 7;
+
+        if (!isOppositeDir && !isVelocitySurge && !isCleanPause) {
+          deltaAccumulator = 0;
           return;
         }
         gestureConsumed = false;
         deltaAccumulator = 0;
       }
 
-      prevAbsDelta = absDelta;
       deltaAccumulator += e.deltaY;
 
       if (accResetTimer) clearTimeout(accResetTimer);
@@ -170,13 +166,14 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
         deltaAccumulator = 0;
       }, 180);
 
-      // Instant single-swipe response (threshold 22 catches gentle Mac trackpad swipes & 1 mouse wheel notch)
-      if (Math.abs(deltaAccumulator) >= 22) {
+      // Threshold 36: responsive to a single Mac trackpad swipe or mouse notch, filters accidental micro-brushes
+      if (Math.abs(deltaAccumulator) >= 36) {
         const triggerDir = deltaAccumulator > 0 ? 1 : -1;
         deltaAccumulator = 0;
         gestureConsumed = true;
         lastDir = triggerDir;
-        lockedUntil = now + 480;
+        lockedUntil = now + 680;
+        lastActiveTime = now;
         lastScrollTimeRef.current = now;
 
         if (triggerDir > 0) {
@@ -190,7 +187,6 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
     window.addEventListener('wheel', handleWheel, { passive: true });
     return () => {
       window.removeEventListener('wheel', handleWheel);
-      if (silenceTimer) clearTimeout(silenceTimer);
       if (accResetTimer) clearTimeout(accResetTimer);
     };
   }, [totalStops]);
