@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import fs from 'fs';
 import path from 'path';
+import { performLiveWebSearch } from './web-search';
 
 export interface GeminiChatMessage {
   role: 'user' | 'model';
@@ -13,8 +14,9 @@ export interface GeminiSource {
   domain: string;
 }
 
-export interface GeminiChatResponse {
+export interface UnifiedAiChatResponse {
   configured: boolean;
+  provider?: 'gemini' | 'openai' | 'anthropic' | 'groq' | 'openrouter';
   answer?: string;
   sources?: GeminiSource[];
   model?: string;
@@ -38,42 +40,41 @@ Verified Team Phoenix facts (2026-2027 ratified council & structure):
 - Governance: Governed by a 13-Chapter Official Charter (Preamble p.11; PDR/CDR design gates & mandatory PPE under Chapter IX; Official Oath of Office under Chapter X Sec 11; Ethics & Vote of No Confidence protocols). Students from all branches can apply on the Student Recruitment page. Corporate sponsorships use Sponsorship_TP.pdf on Partnerships.
 
 Behavior rules:
-- Answer naturally, accurately, and concisely like Gemini—never invent unverified Team Phoenix officer details.
-- For general/external questions (weather, science, coding, engineering salaries, news, comparisons), use Google Search grounding to give direct, up-to-date, sensible answers with clear formatting (short lead paragraph + clean bullet points).`;
+- Answer naturally, accurately, and concisely—never invent unverified Team Phoenix officer details.
+- For general/external questions (weather, science, coding, engineering salaries, news, comparisons), use provided web search context (or Google Search grounding) to give direct, up-to-date, sensible answers formatted with crisp paragraphs and clean bullet points.`;
 
-function resolveGeminiKey(): string | undefined {
-  const fromProcess =
-    process.env.GEMINI_API_KEY ||
-    process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-    process.env.GOOGLE_API_KEY;
-  if (fromProcess && fromProcess.trim()) return fromProcess.trim();
-
+function readEnvFileMap(): Record<string, string> {
+  const map: Record<string, string> = {};
   try {
     const envPath = path.resolve(process.cwd(), '.env');
     if (fs.existsSync(envPath)) {
       const content = fs.readFileSync(envPath, 'utf-8');
       for (const line of content.split(/\r?\n/)) {
-        const match = line.match(/^\s*(GEMINI_API_KEY|GOOGLE_GENERATIVE_AI_API_KEY|GOOGLE_API_KEY)\s*=\s*(.+)\s*$/);
-        if (match && match[2]) {
-          return match[2].replace(/^['"]|['"]$/g, '').trim();
+        const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.+)\s*$/);
+        if (match && match[1] && match[2]) {
+          map[match[1]] = match[2].replace(/^['"]|['"]$/g, '').trim();
         }
       }
     }
   } catch {
     // ignore file errors
   }
+  return map;
+}
+
+function getEnvKey(fileEnv: Record<string, string>, ...names: string[]): string | undefined {
+  for (const name of names) {
+    const val = process.env[name] || fileEnv[name];
+    if (val && val.trim()) return val.trim();
+  }
   return undefined;
 }
 
-export async function queryGeminiBackend(
+async function tryGemini(
+  apiKey: string,
   question: string,
-  history: GeminiChatMessage[] = []
-): Promise<GeminiChatResponse> {
-  const apiKey = resolveGeminiKey();
-  if (!apiKey) {
-    return { configured: false };
-  }
-
+  history: GeminiChatMessage[]
+): Promise<UnifiedAiChatResponse | null> {
   const contents = [
     ...history.slice(-8).map((msg) => ({
       role: msg.role,
@@ -81,13 +82,12 @@ export async function queryGeminiBackend(
     })),
     {
       role: 'user' as const,
-      parts: [{ text: question.trim() }]
+      parts: [{ text: question }]
     }
   ];
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 14000);
-
   try {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -96,22 +96,14 @@ export async function queryGeminiBackend(
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: PHOENIX_SYSTEM_INSTRUCTION }]
-          },
+          systemInstruction: { parts: [{ text: PHOENIX_SYSTEM_INSTRUCTION }] },
           contents,
           tools: [{ google_search: {} }],
-          generationConfig: {
-            temperature: 0.4,
-            maxOutputTokens: 700
-          }
+          generationConfig: { temperature: 0.4, maxOutputTokens: 700 }
         })
       }
     );
-
-    if (!res.ok) {
-      return { configured: true, error: `Gemini HTTP ${res.status}` };
-    }
+    if (!res.ok) return null;
 
     const data = (await res.json()) as {
       candidates?: Array<{
@@ -123,14 +115,8 @@ export async function queryGeminiBackend(
     };
 
     const candidate = data.candidates?.[0];
-    const text = (candidate?.content?.parts || [])
-      .map((p) => p.text || '')
-      .join('')
-      .trim();
-
-    if (!text) {
-      return { configured: true, error: 'Empty Gemini response' };
-    }
+    const text = (candidate?.content?.parts || []).map((p) => p.text || '').join('').trim();
+    if (!text) return null;
 
     const seenUrls = new Set<string>();
     const sources: GeminiSource[] = [];
@@ -142,26 +128,245 @@ export async function queryGeminiBackend(
       try {
         domain = new URL(url).hostname.replace(/^www\./, '');
       } catch {
-        // keep default
+        // default
       }
-      sources.push({
-        title: chunk.web?.title || domain,
-        url,
-        domain
-      });
+      sources.push({ title: chunk.web?.title || domain, url, domain });
     }
 
     return {
       configured: true,
+      provider: 'gemini',
       answer: text,
       sources: sources.slice(0, 4),
       model: 'gemini-2.5-flash'
     };
-  } catch (err: any) {
-    return { configured: true, error: err?.message || 'Gemini request failed' };
+  } catch {
+    return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function tryOpenAICompatible(opts: {
+  provider: 'openai' | 'groq' | 'openrouter';
+  endpoint: string;
+  apiKey: string;
+  model: string;
+  question: string;
+  history: GeminiChatMessage[];
+  webContextText: string;
+  webSources: GeminiSource[];
+}): Promise<UnifiedAiChatResponse | null> {
+  const systemText = opts.webContextText
+    ? `${PHOENIX_SYSTEM_INSTRUCTION}\n\nLive web search context for this query:\n${opts.webContextText}`
+    : PHOENIX_SYSTEM_INSTRUCTION;
+
+  const messages = [
+    { role: 'system', content: systemText },
+    ...opts.history.slice(-8).map((m) => ({
+      role: m.role === 'model' ? 'assistant' : 'user',
+      content: m.text
+    })),
+    { role: 'user', content: opts.question }
+  ];
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 14000);
+  try {
+    const res = await fetch(opts.endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${opts.apiKey}`
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: opts.model,
+        messages,
+        temperature: 0.4,
+        max_tokens: 700
+      })
+    });
+    if (!res.ok) return null;
+
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const text = data.choices?.[0]?.message?.content?.trim();
+    if (!text) return null;
+
+    return {
+      configured: true,
+      provider: opts.provider,
+      answer: text,
+      sources: opts.webSources.slice(0, 4),
+      model: opts.model
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function tryAnthropicClaude(
+  apiKey: string,
+  question: string,
+  history: GeminiChatMessage[],
+  webContextText: string,
+  webSources: GeminiSource[]
+): Promise<UnifiedAiChatResponse | null> {
+  const systemText = webContextText
+    ? `${PHOENIX_SYSTEM_INSTRUCTION}\n\nLive web search context for this query:\n${webContextText}`
+    : PHOENIX_SYSTEM_INSTRUCTION;
+
+  const messages = [
+    ...history.slice(-8).map((m) => ({
+      role: m.role === 'model' ? ('assistant' as const) : ('user' as const),
+      content: m.text
+    })),
+    { role: 'user' as const, content: question }
+  ];
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 14000);
+  try {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01'
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: 'claude-3-5-haiku-latest',
+        max_tokens: 700,
+        temperature: 0.4,
+        system: systemText,
+        messages
+      })
+    });
+    if (!res.ok) return null;
+
+    const data = (await res.json()) as {
+      content?: Array<{ type?: string; text?: string }>;
+    };
+    const text = (data.content || [])
+      .filter((c) => c.type === 'text')
+      .map((c) => c.text || '')
+      .join('')
+      .trim();
+    if (!text) return null;
+
+    return {
+      configured: true,
+      provider: 'anthropic',
+      answer: text,
+      sources: webSources.slice(0, 4),
+      model: 'claude-3-5-haiku-latest'
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function queryGeminiBackend(
+  question: string,
+  history: GeminiChatMessage[] = []
+): Promise<UnifiedAiChatResponse> {
+  const cleanQ = question.trim();
+  const fileEnv = readEnvFileMap();
+
+  const geminiKey = getEnvKey(fileEnv, 'GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'GOOGLE_API_KEY');
+  const openaiKey = getEnvKey(fileEnv, 'OPENAI_API_KEY');
+  const anthropicKey = getEnvKey(fileEnv, 'ANTHROPIC_API_KEY');
+  const groqKey = getEnvKey(fileEnv, 'GROQ_API_KEY');
+  const openrouterKey = getEnvKey(fileEnv, 'OPENROUTER_API_KEY');
+
+  const hasAnyProvider = !!(geminiKey || openaiKey || anthropicKey || groqKey || openrouterKey);
+  if (!hasAnyProvider) {
+    return { configured: false };
+  }
+
+  // 1. Try Google Gemini 2.5 Flash first (built-in Google Search grounding)
+  if (geminiKey) {
+    const geminiOut = await tryGemini(geminiKey, cleanQ, history);
+    if (geminiOut) return geminiOut;
+  }
+
+  // 2. Fetch live web context once so ChatGPT / Claude / Groq / OpenRouter have fresh search grounding
+  let webContextText = '';
+  let webSources: GeminiSource[] = [];
+  if (openaiKey || anthropicKey || groqKey || openrouterKey) {
+    try {
+      const hits = await performLiveWebSearch(cleanQ);
+      if (hits.length > 0) {
+        webSources = hits.slice(0, 4).map((h) => ({ title: h.title, url: h.url, domain: h.domain }));
+        webContextText = hits
+          .slice(0, 4)
+          .map((h, i) => `[${i + 1}] ${h.title} (${h.domain}): ${h.snippet}`)
+          .join('\n');
+      }
+    } catch {
+      // continue without extra web context
+    }
+  }
+
+  // 3. Try OpenAI (ChatGPT - gpt-4o-mini)
+  if (openaiKey) {
+    const openaiOut = await tryOpenAICompatible({
+      provider: 'openai',
+      endpoint: 'https://api.openai.com/v1/chat/completions',
+      apiKey: openaiKey,
+      model: 'gpt-4o-mini',
+      question: cleanQ,
+      history,
+      webContextText,
+      webSources
+    });
+    if (openaiOut) return openaiOut;
+  }
+
+  // 4. Try Anthropic Claude (claude-3-5-haiku-latest)
+  if (anthropicKey) {
+    const claudeOut = await tryAnthropicClaude(anthropicKey, cleanQ, history, webContextText, webSources);
+    if (claudeOut) return claudeOut;
+  }
+
+  // 5. Try Groq (llama-3.3-70b-versatile)
+  if (groqKey) {
+    const groqOut = await tryOpenAICompatible({
+      provider: 'groq',
+      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+      apiKey: groqKey,
+      model: 'llama-3.3-70b-versatile',
+      question: cleanQ,
+      history,
+      webContextText,
+      webSources
+    });
+    if (groqOut) return groqOut;
+  }
+
+  // 6. Try OpenRouter
+  if (openrouterKey) {
+    const orOut = await tryOpenAICompatible({
+      provider: 'openrouter',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+      apiKey: openrouterKey,
+      model: 'google/gemini-2.0-flash-001',
+      question: cleanQ,
+      history,
+      webContextText,
+      webSources
+    });
+    if (orOut) return orOut;
+  }
+
+  return { configured: true, error: 'All configured AI providers failed or timed out' };
 }
 
 export default async function handler(
