@@ -404,13 +404,81 @@ async function tryServerAiAgents(
 
 // ---------- Deterministic Helpers (Math, Date/Time, Live Weather, Dictionary) ----------
 
+function tryUnitConversion(input: string): string | null {
+  const m = input
+    .toLowerCase()
+    .replace(/°/g, '')
+    .match(
+      /(?:convert\s+|what is\s+)?(-?\d+(?:\.\d+)?)\s*(km\/h|kmph|kph|m\/s|mps|mph|c|celsius|f|fahrenheit|kg|lbs?|pounds?|hp|kw|nm|ft-lb|mm|cm|m|in|inch|inches|ft|feet)\s+(?:to|in|into)\s+(km\/h|kmph|kph|m\/s|mps|mph|c|celsius|f|fahrenheit|kg|lbs?|pounds?|hp|kw|nm|ft-lb|mm|cm|m|in|inch|inches|ft|feet)\b/i
+    );
+  if (!m) return null;
+
+  const val = parseFloat(m[1]);
+  const norm = (u: string) => {
+    if (u === 'kmph' || u === 'kph') return 'km/h';
+    if (u === 'mps') return 'm/s';
+    if (u === 'celsius') return 'c';
+    if (u === 'fahrenheit') return 'f';
+    if (u === 'lb' || u === 'pound' || u === 'pounds') return 'lbs';
+    if (u === 'inch' || u === 'inches') return 'in';
+    if (u === 'feet') return 'ft';
+    return u;
+  };
+  const from = norm(m[2]);
+  const to = norm(m[3]);
+  if (from === to || Number.isNaN(val)) return null;
+
+  const fmt = (n: number) => Number(n.toFixed(4));
+  let out: number | null = null;
+
+  // Speed -> base m/s
+  const speedToMs: Record<string, number> = { 'm/s': 1, 'km/h': 1 / 3.6, mph: 0.44704 };
+  if (from in speedToMs && to in speedToMs) {
+    out = (val * speedToMs[from]) / speedToMs[to];
+  }
+  // Temperature
+  if (from === 'c' && to === 'f') out = (val * 9) / 5 + 32;
+  if (from === 'f' && to === 'c') out = ((val - 32) * 5) / 9;
+  // Mass
+  if (from === 'kg' && to === 'lbs') out = val * 2.20462262;
+  if (from === 'lbs' && to === 'kg') out = val / 2.20462262;
+  // Power
+  if (from === 'hp' && to === 'kw') out = val * 0.74569987;
+  if (from === 'kw' && to === 'hp') out = val / 0.74569987;
+  // Torque
+  if (from === 'nm' && to === 'ft-lb') out = val * 0.73756215;
+  if (from === 'ft-lb' && to === 'nm') out = val / 0.73756215;
+  // Length -> base meters
+  const lenToM: Record<string, number> = { mm: 0.001, cm: 0.01, m: 1, in: 0.0254, ft: 0.3048 };
+  if (from in lenToM && to in lenToM) {
+    out = (val * lenToM[from]) / lenToM[to];
+  }
+
+  if (out === null) return null;
+  return `${val} ${m[2]} = **${fmt(out)} ${m[3]}**`;
+}
+
 function trySimpleMath(input: string): string | null {
+  const unitAns = tryUnitConversion(input);
+  if (unitAns) return unitAns;
+
+  const sqrtMatch = input.toLowerCase().match(/(?:square root|sqrt)\s+(?:of\s+)?(\d+(?:\.\d+)?)/i);
+  if (sqrtMatch) {
+    const n = parseFloat(sqrtMatch[1]);
+    if (n >= 0) return `√${n} = **${Number(Math.sqrt(n).toFixed(6))}**`;
+  }
+
   const cleaned = input
     .toLowerCase()
     .replace(/^(what is|calculate|compute|evaluate|solve)\s+/i, '')
     .replace(/\?+$/, '')
     .replace(/×/g, '*')
     .replace(/÷/g, '/')
+    .replace(/\^/g, '**')
+    .replace(/\bplus\b/g, '+')
+    .replace(/\bminus\b/g, '-')
+    .replace(/\btimes\b|\bmultiplied by\b/g, '*')
+    .replace(/\bdivided by\b/g, '/')
     .trim();
 
   const pctMatch = cleaned.match(/^(\d+(?:\.\d+)?)\s*%\s*of\s*(\d+(?:\.\d+)?)$/);
@@ -426,7 +494,7 @@ function trySimpleMath(input: string): string | null {
   try {
     const result = new Function(`"use strict"; return (${cleaned});`)();
     if (typeof result === 'number' && Number.isFinite(result)) {
-      return `\`${cleaned}\` = **${Number(result.toFixed(8))}**`;
+      return `\`${cleaned.replace(/\*\*/g, '^')}\` = **${Number(result.toFixed(8))}**`;
     }
   } catch {
     return null;
@@ -1280,19 +1348,26 @@ async function fetchBackendWebSearch(query: string): Promise<WebSourceCitation[]
   }
 }
 
+function cleanSearchTopic(query: string): string {
+  return query
+    .replace(/^(what is|what are|who is|explain|tell me about|how much is|how does|how do|why does|where is)\s+/i, '')
+    .replace(/^(a|an|the)\s+/i, '')
+    .replace(/\s+(work|works|function|functions|mean)\??$/i, '')
+    .replace(/\?+$/, '')
+    .trim();
+}
+
 async function fetchWikipediaExtracts(query: string): Promise<WebSourceCitation[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5500);
   try {
-    const searchQuery = query
-      .replace(/^(what is|what are|who is|explain|tell me about|how much is|how does)\s+/i, '')
-      .replace(/\?+$/, '')
-      .trim();
+    const topic = cleanSearchTopic(query) || query;
+    const topicLower = topic.toLowerCase();
 
     const url =
       `https://en.wikipedia.org/w/api.php?action=query&generator=search` +
-      `&gsrsearch=${encodeURIComponent(searchQuery || query)}` +
-      `&gsrlimit=5&prop=extracts|info&inprop=url&exintro=1&explaintext=1&exsentences=4&format=json&origin=*`;
+      `&gsrsearch=${encodeURIComponent(topic)}` +
+      `&gsrlimit=6&prop=extracts|info&inprop=url&exintro=1&explaintext=1&exsentences=4&format=json&origin=*`;
 
     const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) return [];
@@ -1302,8 +1377,8 @@ async function fetchWikipediaExtracts(query: string): Promise<WebSourceCitation[
       };
     };
 
-    const pages = Object.values(data.query?.pages || {}).sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
-    return pages
+    const topicWords = topicLower.split(/\s+/).filter((w) => w.length > 2);
+    const pages = Object.values(data.query?.pages || {})
       .filter(
         (p) =>
           p.extract &&
@@ -1311,11 +1386,55 @@ async function fetchWikipediaExtracts(query: string): Promise<WebSourceCitation[
           !p.title.toLowerCase().includes('(disambiguation)') &&
           !p.extract.toLowerCase().includes('may refer to:')
       )
-      .map((p) => ({
-        title: `${p.title} — Wikipedia`,
-        url: p.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(p.title.replace(/\s+/g, '_'))}`,
-        domain: 'en.wikipedia.org',
-        snippet: cleanWebText(p.extract || '')
+      .sort((a, b) => {
+        const aTitle = a.title.toLowerCase();
+        const bTitle = b.title.toLowerCase();
+        const aScore =
+          (aTitle === topicLower ? 10 : 0) +
+          topicWords.filter((w) => aTitle.includes(w)).length * 3 -
+          (a.index ?? 10) * 0.2;
+        const bScore =
+          (bTitle === topicLower ? 10 : 0) +
+          topicWords.filter((w) => bTitle.includes(w)).length * 3 -
+          (b.index ?? 10) * 0.2;
+        return bScore - aScore;
+      });
+
+    return pages.slice(0, 4).map((p) => ({
+      title: `${p.title} — Wikipedia`,
+      url: p.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(p.title.replace(/\s+/g, '_'))}`,
+      domain: 'en.wikipedia.org',
+      snippet: cleanWebText(p.extract || '')
+    }));
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchWikidataEntities(query: string): Promise<WebSourceCitation[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const topic = cleanSearchTopic(query);
+    if (!topic) return [];
+    const res = await fetch(
+      `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(topic)}&language=en&limit=3&format=json&origin=*`,
+      { signal: controller.signal }
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      search?: Array<{ label?: string; description?: string; concepturi?: string; id?: string }>;
+    };
+    return (data.search || [])
+      .filter((s) => s.label && s.description && s.description.length > 12)
+      .slice(0, 2)
+      .map((s) => ({
+        title: `${s.label} — Wikidata`,
+        url: s.concepturi || `https://www.wikidata.org/wiki/${s.id}`,
+        domain: 'wikidata.org',
+        snippet: `${s.label}: ${s.description}.`
       }));
   } catch {
     return [];
@@ -1408,21 +1527,74 @@ function formatWebSynthesizedMarkdown(query: string, sources: WebSourceCitation[
   return paragraphs.join('\n');
 }
 
+async function tryComparisonQuery(question: string): Promise<SiteAssistantReply | null> {
+  const match = question.match(
+    /(?:compare\s+|difference\s+between\s+|vs\.?\s*)?([a-zA-Z0-9\s/-]{2,40}?)\s+(?:vs\.?|versus|compared\s+to|and)\s+([a-zA-Z0-9\s/-]{2,40})\??$/i
+  );
+  if (!match || (!/compare|difference|\bvs\b|versus/i.test(question))) return null;
+
+  const sideA = match[1].replace(/^(compare|difference between)\s+/i, '').trim();
+  let sideB = match[2].trim();
+  // Preserve shared trailing noun if user wrote "compare lipo vs lifepo4 battery" -> "lipo battery" vs "lifepo4 battery"
+  const bWords = sideB.split(/\s+/);
+  const aWords = sideA.split(/\s+/);
+  const queryA = aWords.length === 1 && bWords.length > 1 ? `${sideA} ${bWords[bWords.length - 1]}` : sideA;
+  const queryB = sideB;
+
+  const [wikiA, wikiB, webCompare] = await Promise.allSettled([
+    fetchWikipediaExtracts(queryA),
+    fetchWikipediaExtracts(queryB),
+    fetchBackendWebSearch(`${queryA} vs ${queryB}`)
+  ]);
+
+  const hitA = wikiA.status === 'fulfilled' ? wikiA.value[0] : undefined;
+  const hitB = wikiB.status === 'fulfilled' ? wikiB.value[0] : undefined;
+  const webHits = webCompare.status === 'fulfilled' ? webCompare.value : [];
+
+  if (!hitA && !hitB && webHits.length === 0) return null;
+
+  const lines: string[] = [`Here is a quick comparison between **${queryA}** and **${queryB}**:`, ''];
+  const sources: WebSourceCitation[] = [];
+
+  if (hitA?.snippet) {
+    lines.push(`- **${queryA}:** ${shortenSentence(hitA.snippet, 220)}`);
+    sources.push(hitA);
+  }
+  if (hitB?.snippet) {
+    lines.push(`- **${queryB}:** ${shortenSentence(hitB.snippet, 220)}`);
+    sources.push(hitB);
+  }
+  if (webHits[0]?.snippet) {
+    lines.push(`- **Key Comparison:** ${shortenSentence(webHits[0].snippet, 210)}`);
+    sources.push(webHits[0]);
+  }
+
+  return {
+    markdown: lines.join('\n'),
+    webSources: sources.slice(0, 4),
+    isWebResult: true,
+    poweredBy: 'web'
+  };
+}
+
 export async function surfInternetAndAnswer(question: string): Promise<SiteAssistantReply> {
   const q = question.trim();
   const qLower = q.toLowerCase();
   const coreTokens = getCoreKeywords(q);
 
-  const [weatherHit, dictHit, backendRes, wikiRes, ddgRes] = await Promise.allSettled([
+  const [weatherHit, dictHit, compareHit, backendRes, wikiRes, ddgRes, wikidataRes] = await Promise.allSettled([
     tryLiveWeather(q),
     tryDictionaryDefinition(q),
+    tryComparisonQuery(q),
     fetchBackendWebSearch(q),
     fetchWikipediaExtracts(q),
-    fetchDuckDuckGoInstant(q)
+    fetchDuckDuckGoInstant(q),
+    fetchWikidataEntities(q)
   ]);
 
   if (weatherHit.status === 'fulfilled' && weatherHit.value) return weatherHit.value;
   if (dictHit.status === 'fulfilled' && dictHit.value) return dictHit.value;
+  if (compareHit.status === 'fulfilled' && compareHit.value) return compareHit.value;
 
   const rawPool: WebSourceCitation[] = [];
   const seenUrls = new Set<string>();
@@ -1435,6 +1607,7 @@ export async function surfInternetAndAnswer(question: string): Promise<SiteAssis
   if (ddgRes.status === 'fulfilled' && ddgRes.value) addRaw(ddgRes.value);
   if (backendRes.status === 'fulfilled') backendRes.value.forEach(addRaw);
   if (wikiRes.status === 'fulfilled') wikiRes.value.forEach(addRaw);
+  if (wikidataRes.status === 'fulfilled') wikidataRes.value.forEach(addRaw);
 
   let combined = rawPool.filter((item) => isRelevantWebHit(coreTokens, item, qLower, false));
   if (combined.length === 0 && rawPool.length > 0) {
