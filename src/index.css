@@ -170,8 +170,7 @@
     }
   }
   .animate-hud-enter {
-    animation: hudCardEnter 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    will-change: transform, opacity;
+    animation: hudCardEnter 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
 
   /* Staggered card entrance */
