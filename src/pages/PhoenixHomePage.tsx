@@ -108,10 +108,11 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
     });
   };
 
-  // 1-swipe = 1-stop trackpad inertia lock (prevents macOS trackpad momentum double-jumps)
+  // 1-swipe = 1-stop responsive trackpad & mouse-wheel handler
   useEffect(() => {
     let deltaAccumulator = 0;
     let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+    let accResetTimer: ReturnType<typeof setTimeout> | null = null;
     let gestureConsumed = false;
     let lockedUntil = 0;
     let lastDir = 0;
@@ -123,33 +124,38 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
         return;
       }
 
-      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.4) {
         return;
       }
 
       const now = Date.now();
       const absDelta = Math.abs(e.deltaY);
       const dir = Math.sign(e.deltaY);
+      if (absDelta < 2 || dir === 0) return;
 
-      if (silenceTimer) clearTimeout(silenceTimer);
-      silenceTimer = setTimeout(() => {
+      // Only active non-dust wheel motion (> 5px) extends trailing inertia timer
+      if (absDelta >= 5) {
+        if (silenceTimer) clearTimeout(silenceTimer);
+        silenceTimer = setTimeout(() => {
+          deltaAccumulator = 0;
+          gestureConsumed = false;
+          prevAbsDelta = 0;
+        }, 140);
+      }
+
+      // During 480ms transition animation, clamp accumulator cleanly
+      if (now < lockedUntil) {
         deltaAccumulator = 0;
-        gestureConsumed = false;
-        prevAbsDelta = 0;
-      }, 170);
-
-      if (absDelta < 2) {
+        prevAbsDelta = absDelta;
         return;
       }
 
+      // Reject strictly decaying momentum tail of the previous swipe, but unlock immediately on ANY new swipe impulse
       if (gestureConsumed) {
-        const isDistinctNewSwipe =
-          now > lockedUntil &&
-          (dir !== lastDir || (absDelta > Math.max(prevAbsDelta * 1.85, 24) && absDelta >= 28));
-
-        prevAbsDelta = absDelta;
-        if (!isDistinctNewSwipe) {
-          deltaAccumulator = 0;
+        const isOppositeDir = dir !== lastDir;
+        const isNewImpulse = absDelta >= 14 && absDelta > prevAbsDelta + 4;
+        if (!isOppositeDir && !isNewImpulse) {
+          prevAbsDelta = absDelta;
           return;
         }
         gestureConsumed = false;
@@ -159,17 +165,18 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
       prevAbsDelta = absDelta;
       deltaAccumulator += e.deltaY;
 
-      if (now < lockedUntil) {
+      if (accResetTimer) clearTimeout(accResetTimer);
+      accResetTimer = setTimeout(() => {
         deltaAccumulator = 0;
-        return;
-      }
+      }, 180);
 
-      if (Math.abs(deltaAccumulator) >= 55) {
+      // Instant single-swipe response (threshold 22 catches gentle Mac trackpad swipes & 1 mouse wheel notch)
+      if (Math.abs(deltaAccumulator) >= 22) {
         const triggerDir = deltaAccumulator > 0 ? 1 : -1;
         deltaAccumulator = 0;
         gestureConsumed = true;
         lastDir = triggerDir;
-        lockedUntil = now + 520;
+        lockedUntil = now + 480;
         lastScrollTimeRef.current = now;
 
         if (triggerDir > 0) {
@@ -184,6 +191,7 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
     return () => {
       window.removeEventListener('wheel', handleWheel);
       if (silenceTimer) clearTimeout(silenceTimer);
+      if (accResetTimer) clearTimeout(accResetTimer);
     };
   }, [totalStops]);
 
@@ -240,7 +248,7 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
       if (e.changedTouches && e.changedTouches.length > 0) {
         const touchEndY = e.changedTouches[0].clientY;
         const diffY = touchStartY - touchEndY;
-        if (Math.abs(diffY) >= 40) {
+        if (Math.abs(diffY) >= 24) {
           if (diffY > 0) {
             goToNextStop();
           } else {
