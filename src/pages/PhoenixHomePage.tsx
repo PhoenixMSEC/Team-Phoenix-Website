@@ -180,7 +180,8 @@ export const PhoenixHomePage: React.FC<PhoenixHomePageProps> = ({
         onNavigate={(path) => {
           onNavigate(path);
         }}
-        onOpenLogin={onOpenLoginModal}
+        onOpenLoginModal={onOpenLoginModal}
+        onHomeClick={() => scrollToStop(1)}
         homeActive={currentStop === 1}
         variant="transparent"
       />
